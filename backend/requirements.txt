@@ -4,4 +4,5 @@ python-multipart
 opencv-python
 numpy
 insightface
-onnxruntime
+# Intel Arc / AMD / NVIDIA GPU via DirectX 12 (ersetzt onnxruntime)
+onnxruntime-directml

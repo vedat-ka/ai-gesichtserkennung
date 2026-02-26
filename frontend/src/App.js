@@ -1,8 +1,26 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+
+const LS_KEY = "videoJob";
+
+function saveJob(data) {
+  if (data) localStorage.setItem(LS_KEY, JSON.stringify(data));
+  else localStorage.removeItem(LS_KEY);
+}
+function loadJob() {
+  try { return JSON.parse(localStorage.getItem(LS_KEY)); } catch { return null; }
+}
 
 function App() {
   // Global Settings
   const [selectedModel, setSelectedModel] = useState("buffalo_l");
+  const [gpuInfo, setGpuInfo] = useState(null);
+
+  useEffect(() => {
+    fetch("http://localhost:8000/gpu_info")
+      .then(r => r.json())
+      .then(data => setGpuInfo(data))
+      .catch(() => setGpuInfo(null));
+  }, []);
 
   // States for Face Matching
   const [image1, setImage1] = useState(null);
@@ -25,16 +43,111 @@ function App() {
 
   // States for Finding Face in Video
   const [videoTargetImage, setVideoTargetImage] = useState(null);
+  const [videoTargetImagePreview, setVideoTargetImagePreview] = useState(null);
   const [videoFile, setVideoFile] = useState(null);
+  const [videoFilePreview, setVideoFilePreview] = useState(null);
   const [videoResultUrl, setVideoResultUrl] = useState(null);
   const [videoLoading, setVideoLoading] = useState(false);
   const [videoErrorMsg, setVideoErrorMsg] = useState("");
+  const [videoProgress, setVideoProgress] = useState(0);
+  const [videoStatus, setVideoStatus] = useState("");
+  const pollingRef = useRef(null);
+
+  // --- Auto-Resume: beim Reload laufenden Job wiederherstellen ---
+  useEffect(() => {
+    const saved = loadJob();
+    if (!saved) return;
+    const { job_id } = saved;
+
+    // Sofort Status vom Server holen
+    fetch(`http://localhost:8000/job_status/${job_id}`)
+      .then(r => r.json())
+      .then(statusData => {
+        if (statusData.status === "done") {
+          // Job fertig, Ergebnis direkt laden
+          setVideoStatus("✅ Fertig! Lade Ergebnis...");
+          setVideoProgress(100);
+          fetch(`http://localhost:8000/job_result/${job_id}`)
+            .then(r => r.blob())
+            .then(blob => {
+              setVideoResultUrl(URL.createObjectURL(blob));
+              setVideoStatus("✅ Fertig!");
+              setVideoLoading(false);
+              saveJob(null);
+            });
+        } else if (statusData.status === "error") {
+          setVideoErrorMsg(statusData.error || "Fehler bei der Verarbeitung");
+          setVideoLoading(false);
+          saveJob(null);
+        } else {
+          // Noch in Verarbeitung → Polling fortsetzen
+          setVideoLoading(true);
+          setVideoProgress(statusData.progress || 0);
+          setVideoStatus("⏳ Verarbeitung läuft (wiederhergestellt)...");
+          startPolling(job_id);
+        }
+      })
+      .catch(() => {
+        // Server nicht erreichbar, gespeicherten Job löschen
+        saveJob(null);
+      });
+  // eslint-disable-next-line
+  }, []);
+
+  const startPolling = (job_id) => {
+    if (pollingRef.current) clearInterval(pollingRef.current);
+    pollingRef.current = setInterval(async () => {
+      try {
+        const statusRes = await fetch(`http://localhost:8000/job_status/${job_id}`);
+        const statusData = await statusRes.json();
+        setVideoProgress(statusData.progress || 0);
+
+        if (statusData.status === "done") {
+          clearInterval(pollingRef.current);
+          pollingRef.current = null;
+          setVideoStatus("Fertig! Video wird geladen...");
+          const resultRes = await fetch(`http://localhost:8000/job_result/${job_id}`);
+          const blob = await resultRes.blob();
+          setVideoResultUrl(URL.createObjectURL(blob));
+          setVideoStatus("✅ Fertig!");
+          setVideoProgress(100);
+          setVideoLoading(false);
+          saveJob(null);
+        } else if (statusData.status === "error") {
+          clearInterval(pollingRef.current);
+          pollingRef.current = null;
+          setVideoErrorMsg(statusData.error || "Verarbeitungsfehler");
+          setVideoLoading(false);
+          saveJob(null);
+        }
+      } catch (err) {
+        clearInterval(pollingRef.current);
+        pollingRef.current = null;
+        setVideoErrorMsg("Verbindung zum Server verloren.");
+        setVideoLoading(false);
+      }
+    }, 1000);
+  };
 
   // States for Live Camera
   const [liveTargetImage, setLiveTargetImage] = useState(null);
   const [cameraUrl, setCameraUrl] = useState("0"); // Default: Webcam 0
   const [isStreaming, setIsStreaming] = useState(false);
   const [liveErrorMsg, setLiveErrorMsg] = useState("");
+
+  // States for Detect Faces in Video (Area 5)
+  const [detectVideoFile, setDetectVideoFile] = useState(null);
+  const [detectVideoPreview, setDetectVideoPreview] = useState(null);
+  const [detectVideoResultUrl, setDetectVideoResultUrl] = useState(null);
+  const [detectVideoLoading, setDetectVideoLoading] = useState(false);
+  const [detectVideoErrorMsg, setDetectVideoErrorMsg] = useState("");
+
+  // States for Detect Faces in Image (Area 6)
+  const [detectImageFile, setDetectImageFile] = useState(null);
+  const [detectImagePreview, setDetectImagePreview] = useState(null);
+  const [detectImageResultUrl, setDetectImageResultUrl] = useState(null);
+  const [detectImageLoading, setDetectImageLoading] = useState(false);
+  const [detectImageErrorMsg, setDetectImageErrorMsg] = useState("");
 
   const handleImage1Change = (e) => {
     const file = e.target.files[0];
@@ -65,6 +178,38 @@ function App() {
     if (file) {
       setGroupImage(file);
       setGroupImagePreview(URL.createObjectURL(file));
+    }
+  };
+
+  const handleVideoTargetImageChange = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setVideoTargetImage(file);
+      setVideoTargetImagePreview(URL.createObjectURL(file));
+    }
+  };
+
+  const handleVideoFileChange = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setVideoFile(file);
+      setVideoFilePreview(URL.createObjectURL(file));
+    }
+  };
+
+  const handleDetectVideoFileChange = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setDetectVideoFile(file);
+      setDetectVideoPreview(URL.createObjectURL(file));
+    }
+  };
+
+  const handleDetectImageFileChange = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setDetectImageFile(file);
+      setDetectImagePreview(URL.createObjectURL(file));
     }
   };
 
@@ -129,23 +274,81 @@ function App() {
     setVideoLoading(true);
     setVideoErrorMsg("");
     setVideoResultUrl(null);
+    setVideoProgress(0);
+    setVideoStatus("Hochladen...");
+
     const formData = new FormData();
     formData.append("target_image", videoTargetImage);
     formData.append("video_file", videoFile);
-    formData.append("model_name", selectedModel);
+
     try {
-      const response = await fetch("http://localhost:8000/find_face_in_video", { method: "POST", body: formData });
+      // 1) Upload → sofort 200 mit job_id
+      const uploadRes = await fetch("http://localhost:8000/find_face_in_video", {
+        method: "POST",
+        body: formData,
+      });
+      if (!uploadRes.ok) throw new Error("Upload fehlgeschlagen");
+      const { job_id } = await uploadRes.json();
+
+      // Job-ID in localStorage speichern → überlebt Browser-Reload
+      saveJob({ job_id });
+
+      setVideoStatus("Video wird verarbeitet...");
+      startPolling(job_id);
+    } catch (error) {
+      setVideoErrorMsg(error.message);
+      setVideoLoading(false);
+      saveJob(null);
+    }
+  };
+
+  const handleDetectVideo = async () => {
+    if (!detectVideoFile) {
+      setDetectVideoErrorMsg("Bitte lade eine Videodatei hoch!");
+      return;
+    }
+    setDetectVideoLoading(true);
+    setDetectVideoErrorMsg("");
+    setDetectVideoResultUrl(null);
+    const formData = new FormData();
+    formData.append("video_file", detectVideoFile);
+    try {
+      const response = await fetch("http://localhost:8000/detect_faces_in_video", { method: "POST", body: formData });
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({ detail: "Unbekannter Serverfehler" }));
-        throw new Error(errorData.detail || "Fehler bei der Videoverarbeitung");
+        throw new Error("Fehler bei der Videoverarbeitung");
       }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
-      setVideoResultUrl(url);
+      setDetectVideoResultUrl(url);
     } catch (error) {
-      setVideoErrorMsg(error.message);
+      setDetectVideoErrorMsg(error.message);
     } finally {
-      setVideoLoading(false);
+      setDetectVideoLoading(false);
+    }
+  };
+
+  const handleDetectImage = async () => {
+    if (!detectImageFile) {
+      setDetectImageErrorMsg("Bitte lade ein Bild hoch!");
+      return;
+    }
+    setDetectImageLoading(true);
+    setDetectImageErrorMsg("");
+    setDetectImageResultUrl(null);
+    const formData = new FormData();
+    formData.append("image", detectImageFile);
+    try {
+      const response = await fetch("http://localhost:8000/detect_faces_in_image", { method: "POST", body: formData });
+      if (!response.ok) {
+        throw new Error("Fehler bei der Bildverarbeitung");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      setDetectImageResultUrl(url);
+    } catch (error) {
+      setDetectImageErrorMsg(error.message);
+    } finally {
+      setDetectImageLoading(false);
     }
   };
 
@@ -207,7 +410,24 @@ function App() {
   return (
     <div style={{ maxWidth: "1400px", margin: "0 auto", padding: "20px", fontFamily: "sans-serif", textAlign: "center" }}>
       <h1>Gesichtserkennung AI</h1>
-      
+
+      {/* GPU-Status Badge */}
+      {gpuInfo && (
+        <div style={{
+          display: "inline-flex", alignItems: "center", gap: "8px",
+          padding: "6px 16px", borderRadius: "20px", marginBottom: "16px",
+          backgroundColor: gpuInfo.gpu_acceleration ? "#e8f5e9" : "#fff3e0",
+          border: `1px solid ${gpuInfo.gpu_acceleration ? "#4caf50" : "#ff9800"}`,
+          fontSize: "13px", fontWeight: "bold",
+          color: gpuInfo.gpu_acceleration ? "#2e7d32" : "#e65100"
+        }}>
+          <span>{gpuInfo.gpu_acceleration ? "⚡ GPU aktiv" : "🖥️ CPU Modus"}</span>
+          <span style={{ fontWeight: "normal", color: "#555" }}>
+            {gpuInfo.active_provider}
+          </span>
+        </div>
+      )}
+
       <div style={{ marginBottom: "30px", padding: "15px", backgroundColor: "#f0f0f0", borderRadius: "8px", maxWidth: "600px", margin: "0 auto 30px auto" }}>
         <label style={{ fontWeight: "bold", marginRight: "10px" }}>Wähle das KI-Modell:</label>
         <select value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} style={{ padding: "8px", borderRadius: "4px", border: "1px solid #ccc" }}>
@@ -218,6 +438,7 @@ function App() {
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "30px" }}>
       
+        {/* Area 1 */}
         <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
           <h2>1. Gesichter vergleichen</h2>
           <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
@@ -249,6 +470,7 @@ function App() {
           )}
         </div>
 
+        {/* Area 2 */}
         <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
           <h2>2. Person im Gruppenbild finden</h2>
           <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
@@ -277,21 +499,70 @@ function App() {
           )}
         </div>
 
+        {/* Area 3 */}
         <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
           <h2>3. Person im Video finden</h2>
           <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
             <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
               <h3>Person A (Ziel)</h3>
-              <input type="file" accept="image/*" onChange={(e) => setVideoTargetImage(e.target.files[0])} style={{ width: "100%" }} />
+              <input type="file" accept="image/*" onChange={handleVideoTargetImageChange} style={{ width: "100%" }} />
+              {videoTargetImagePreview && <img src={videoTargetImagePreview} alt="Preview Target Video" style={{ maxWidth: '100%', marginTop: '10px', borderRadius: '8px' }} />}
             </div>
             <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
               <h3>Video</h3>
-              <input type="file" accept="video/*" onChange={(e) => setVideoFile(e.target.files[0])} style={{ width: "100%" }} />
+              <input type="file" accept="video/*" onChange={handleVideoFileChange} style={{ width: "100%" }} />
+              {videoFilePreview && <video src={videoFilePreview} controls style={{ maxWidth: '100%', marginTop: '10px', borderRadius: '8px' }} />}
             </div>
           </div>
-          <button onClick={handleVideoFind} disabled={videoLoading} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: videoLoading ? "#ccc" : "#28a745", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
-            {videoLoading ? "Video wird verarbeitet..." : "Im Video suchen"}
-          </button>
+
+          <div style={{ display: "flex", gap: "10px" }}>
+            <button
+              onClick={handleVideoFind}
+              disabled={videoLoading}
+              style={{ flex: 1, padding: "10px 20px", fontSize: "16px", cursor: videoLoading ? "not-allowed" : "pointer", backgroundColor: videoLoading ? "#ccc" : "#28a745", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold" }}
+            >
+              {videoLoading ? "Verarbeitung läuft..." : "Im Video suchen"}
+            </button>
+            {videoLoading && (
+              <button
+                onClick={() => {
+                  if (pollingRef.current) clearInterval(pollingRef.current);
+                  setVideoLoading(false);
+                  setVideoStatus("");
+                  setVideoProgress(0);
+                  saveJob(null);
+                }}
+                style={{ padding: "10px 16px", fontSize: "14px", cursor: "pointer", backgroundColor: "#dc3545", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold" }}
+              >
+                ✕ Abbrechen
+              </button>
+            )}
+          </div>
+
+          {/* Fortschrittsanzeige */}
+          {videoLoading && (
+            <div style={{ marginTop: "16px" }}>
+              {videoStatus.includes("wiederhergestellt") && (
+                <div style={{ marginBottom: "8px", padding: "8px 12px", backgroundColor: "#fff8e1", border: "1px solid #ffc107", borderRadius: "6px", fontSize: "13px", color: "#795548" }}>
+                  🔄 Browser wurde neu geladen – Verarbeitung läuft weiter im Hintergrund
+                </div>
+              )}
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px", fontSize: "14px", color: "#555" }}>
+                <span>{videoStatus}</span>
+                <span>{videoProgress}%</span>
+              </div>
+              <div style={{ width: "100%", height: "12px", backgroundColor: "#e0e0e0", borderRadius: "6px", overflow: "hidden" }}>
+                <div style={{
+                  width: `${videoProgress}%`,
+                  height: "100%",
+                  backgroundColor: "#28a745",
+                  borderRadius: "6px",
+                  transition: "width 0.4s ease"
+                }} />
+              </div>
+            </div>
+          )}
+
           {videoErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {videoErrorMsg}</div>}
           {videoResultUrl && (
             <div style={{ marginTop: "20px" }}>
@@ -301,6 +572,7 @@ function App() {
           )}
         </div>
 
+        {/* Area 4 */}
         <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
           <h2>4. Live-Kamera Überwachung</h2>
           <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
@@ -341,6 +613,50 @@ function App() {
                 alt="Live Stream" 
                 style={{ maxWidth: '100%', borderRadius: '8px', border: "2px solid #d63384" }} 
               />
+            </div>
+          )}
+        </div>
+
+        {/* Area 5: Detect Faces in Video */}
+        <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
+          <h2>5. Alle Gesichter im Video erkennen</h2>
+          <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
+            <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "100%" }}>
+              <h3>Video</h3>
+              <input type="file" accept="video/*" onChange={handleDetectVideoFileChange} style={{ width: "100%" }} />
+              {detectVideoPreview && <video src={detectVideoPreview} controls style={{ maxWidth: '100%', marginTop: '10px', borderRadius: '8px' }} />}
+            </div>
+          </div>
+          <button onClick={handleDetectVideo} disabled={detectVideoLoading} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: detectVideoLoading ? "#ccc" : "#6f42c1", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
+            {detectVideoLoading ? "Video wird verarbeitet..." : "Gesichter erkennen"}
+          </button>
+          {detectVideoErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {detectVideoErrorMsg}</div>}
+          {detectVideoResultUrl && (
+            <div style={{ marginTop: "20px" }}>
+              <h3>Ergebnis-Video</h3>
+              <video src={detectVideoResultUrl} controls autoPlay style={{ maxWidth: '100%', borderRadius: '8px' }} />
+            </div>
+          )}
+        </div>
+
+        {/* Area 6: Detect Faces in Image */}
+        <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
+          <h2>6. Alle Gesichter im Bild erkennen</h2>
+          <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
+            <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "100%" }}>
+              <h3>Bild</h3>
+              <input type="file" accept="image/*" onChange={handleDetectImageFileChange} style={{ width: "100%" }} />
+              {detectImagePreview && <img src={detectImagePreview} alt="Preview Detect Image" style={{ maxWidth: '100%', marginTop: '10px', borderRadius: '8px' }} />}
+            </div>
+          </div>
+          <button onClick={handleDetectImage} disabled={detectImageLoading} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: detectImageLoading ? "#ccc" : "#fd7e14", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
+            {detectImageLoading ? "Bild wird verarbeitet..." : "Gesichter erkennen"}
+          </button>
+          {detectImageErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {detectImageErrorMsg}</div>}
+          {detectImageResultUrl && (
+            <div style={{ marginTop: "20px" }}>
+              <h3>Ergebnis-Bild</h3>
+              <img src={detectImageResultUrl} alt="Result Detect Image" style={{ maxWidth: '100%', borderRadius: '8px' }} />
             </div>
           )}
         </div>
