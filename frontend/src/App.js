@@ -141,6 +141,9 @@ function App() {
   const [detectVideoResultUrl, setDetectVideoResultUrl] = useState(null);
   const [detectVideoLoading, setDetectVideoLoading] = useState(false);
   const [detectVideoErrorMsg, setDetectVideoErrorMsg] = useState("");
+  const [detectVideoProgress, setDetectVideoProgress] = useState(0);
+  const [detectVideoStatus, setDetectVideoStatus] = useState("");
+  const detectVideoPollingRef = useRef(null);
 
   // States for Detect Faces in Image (Area 6)
   const [detectImageFile, setDetectImageFile] = useState(null);
@@ -148,6 +151,7 @@ function App() {
   const [detectImageResultUrl, setDetectImageResultUrl] = useState(null);
   const [detectImageLoading, setDetectImageLoading] = useState(false);
   const [detectImageErrorMsg, setDetectImageErrorMsg] = useState("");
+  const detectImagePollingRef = useRef(null);
 
   const handleImage1Change = (e) => {
     const file = e.target.files[0];
@@ -310,19 +314,43 @@ function App() {
     setDetectVideoLoading(true);
     setDetectVideoErrorMsg("");
     setDetectVideoResultUrl(null);
+    setDetectVideoProgress(0);
+    setDetectVideoStatus("Hochladen...");
+
     const formData = new FormData();
     formData.append("video_file", detectVideoFile);
     try {
-      const response = await fetch("http://localhost:8000/detect_faces_in_video", { method: "POST", body: formData });
-      if (!response.ok) {
-        throw new Error("Fehler bei der Videoverarbeitung");
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      setDetectVideoResultUrl(url);
+      const uploadRes = await fetch("http://localhost:8000/detect_faces_in_video", { method: "POST", body: formData });
+      if (!uploadRes.ok) throw new Error("Upload fehlgeschlagen");
+      const { job_id } = await uploadRes.json();
+
+      setDetectVideoStatus("Video wird verarbeitet...");
+      if (detectVideoPollingRef.current) clearInterval(detectVideoPollingRef.current);
+      detectVideoPollingRef.current = setInterval(async () => {
+        try {
+          const s = await fetch(`http://localhost:8000/job_status/${job_id}`).then(r => r.json());
+          setDetectVideoProgress(s.progress || 0);
+          if (s.status === "done") {
+            clearInterval(detectVideoPollingRef.current);
+            setDetectVideoStatus("Fertig! Video wird geladen...");
+            const blob = await fetch(`http://localhost:8000/job_result/${job_id}`).then(r => r.blob());
+            setDetectVideoResultUrl(URL.createObjectURL(blob));
+            setDetectVideoStatus("✅ Fertig!");
+            setDetectVideoProgress(100);
+            setDetectVideoLoading(false);
+          } else if (s.status === "error") {
+            clearInterval(detectVideoPollingRef.current);
+            setDetectVideoErrorMsg(s.error || "Verarbeitungsfehler");
+            setDetectVideoLoading(false);
+          }
+        } catch {
+          clearInterval(detectVideoPollingRef.current);
+          setDetectVideoErrorMsg("Verbindung verloren.");
+          setDetectVideoLoading(false);
+        }
+      }, 1000);
     } catch (error) {
       setDetectVideoErrorMsg(error.message);
-    } finally {
       setDetectVideoLoading(false);
     }
   };
@@ -335,19 +363,36 @@ function App() {
     setDetectImageLoading(true);
     setDetectImageErrorMsg("");
     setDetectImageResultUrl(null);
+
     const formData = new FormData();
     formData.append("image", detectImageFile);
     try {
-      const response = await fetch("http://localhost:8000/detect_faces_in_image", { method: "POST", body: formData });
-      if (!response.ok) {
-        throw new Error("Fehler bei der Bildverarbeitung");
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      setDetectImageResultUrl(url);
+      const uploadRes = await fetch("http://localhost:8000/detect_faces_in_image", { method: "POST", body: formData });
+      if (!uploadRes.ok) throw new Error("Upload fehlgeschlagen");
+      const { job_id } = await uploadRes.json();
+
+      if (detectImagePollingRef.current) clearInterval(detectImagePollingRef.current);
+      detectImagePollingRef.current = setInterval(async () => {
+        try {
+          const s = await fetch(`http://localhost:8000/job_status/${job_id}`).then(r => r.json());
+          if (s.status === "done") {
+            clearInterval(detectImagePollingRef.current);
+            const blob = await fetch(`http://localhost:8000/job_result/${job_id}`).then(r => r.blob());
+            setDetectImageResultUrl(URL.createObjectURL(blob));
+            setDetectImageLoading(false);
+          } else if (s.status === "error") {
+            clearInterval(detectImagePollingRef.current);
+            setDetectImageErrorMsg(s.error || "Verarbeitungsfehler");
+            setDetectImageLoading(false);
+          }
+        } catch {
+          clearInterval(detectImagePollingRef.current);
+          setDetectImageErrorMsg("Verbindung verloren.");
+          setDetectImageLoading(false);
+        }
+      }, 500);
     } catch (error) {
       setDetectImageErrorMsg(error.message);
-    } finally {
       setDetectImageLoading(false);
     }
   };
@@ -627,9 +672,27 @@ function App() {
               {detectVideoPreview && <video src={detectVideoPreview} controls style={{ maxWidth: '100%', marginTop: '10px', borderRadius: '8px' }} />}
             </div>
           </div>
-          <button onClick={handleDetectVideo} disabled={detectVideoLoading} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: detectVideoLoading ? "#ccc" : "#6f42c1", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
-            {detectVideoLoading ? "Video wird verarbeitet..." : "Gesichter erkennen"}
-          </button>
+          <div style={{ display: "flex", gap: "10px" }}>
+            <button onClick={handleDetectVideo} disabled={detectVideoLoading} style={{ flex: 1, padding: "10px 20px", fontSize: "16px", cursor: detectVideoLoading ? "not-allowed" : "pointer", backgroundColor: detectVideoLoading ? "#ccc" : "#6f42c1", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold" }}>
+              {detectVideoLoading ? "Verarbeitung läuft..." : "Gesichter erkennen"}
+            </button>
+            {detectVideoLoading && (
+              <button onClick={() => { clearInterval(detectVideoPollingRef.current); setDetectVideoLoading(false); setDetectVideoStatus(""); setDetectVideoProgress(0); }}
+                style={{ padding: "10px 16px", fontSize: "14px", cursor: "pointer", backgroundColor: "#dc3545", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold" }}>
+                ✕
+              </button>
+            )}
+          </div>
+          {detectVideoLoading && (
+            <div style={{ marginTop: "14px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px", fontSize: "14px", color: "#555" }}>
+                <span>{detectVideoStatus}</span><span>{detectVideoProgress}%</span>
+              </div>
+              <div style={{ width: "100%", height: "12px", backgroundColor: "#e0e0e0", borderRadius: "6px", overflow: "hidden" }}>
+                <div style={{ width: `${detectVideoProgress}%`, height: "100%", backgroundColor: "#6f42c1", borderRadius: "6px", transition: "width 0.4s ease" }} />
+              </div>
+            </div>
+          )}
           {detectVideoErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {detectVideoErrorMsg}</div>}
           {detectVideoResultUrl && (
             <div style={{ marginTop: "20px" }}>
@@ -649,8 +712,8 @@ function App() {
               {detectImagePreview && <img src={detectImagePreview} alt="Preview Detect Image" style={{ maxWidth: '100%', marginTop: '10px', borderRadius: '8px' }} />}
             </div>
           </div>
-          <button onClick={handleDetectImage} disabled={detectImageLoading} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: detectImageLoading ? "#ccc" : "#fd7e14", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
-            {detectImageLoading ? "Bild wird verarbeitet..." : "Gesichter erkennen"}
+          <button onClick={handleDetectImage} disabled={detectImageLoading} style={{ padding: "10px 20px", fontSize: "16px", cursor: detectImageLoading ? "not-allowed" : "pointer", backgroundColor: detectImageLoading ? "#ccc" : "#fd7e14", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
+            {detectImageLoading ? "⏳ Bild wird verarbeitet..." : "Gesichter erkennen"}
           </button>
           {detectImageErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {detectImageErrorMsg}</div>}
           {detectImageResultUrl && (

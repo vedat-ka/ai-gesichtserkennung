@@ -125,9 +125,10 @@ def process_video_task(target_emb, video_path, out_path):
     out.release()
     return out_path
 
-def detect_video_task(video_path, out_path):
+def detect_video_task(video_path, out_path, progress_callback=None):
     app = get_face_app()
     cap = cv2.VideoCapture(video_path)
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     fps = cap.get(cv2.CAP_PROP_FPS)
@@ -160,6 +161,8 @@ def detect_video_task(video_path, out_path):
             cv2.rectangle(frame, (box[0], box[1]), (box[2], box[3]), (0, 0, 255), 2)
         out.write(frame)
         frame_count += 1
+        if progress_callback and frame_count % 10 == 0:
+            progress_callback(min(int(frame_count / total_frames * 100), 99))
 
     cap.release()
     out.release()
@@ -313,6 +316,42 @@ def _run_video_job(job_id: str, target_bytes: bytes, video_path: str, out_path: 
         except Exception:
             pass
 
+def _run_detect_video_job(job_id: str, video_path: str, out_path: str):
+    def _progress(pct):
+        with jobs_lock:
+            jobs[job_id]["progress"] = pct
+    with jobs_lock:
+        jobs[job_id]["status"] = "processing"
+    try:
+        detect_video_task(video_path, out_path, progress_callback=_progress)
+        with jobs_lock:
+            jobs[job_id]["status"] = "done"
+            jobs[job_id]["progress"] = 100
+            jobs[job_id]["result_path"] = out_path
+    except Exception as exc:
+        with jobs_lock:
+            jobs[job_id]["status"] = "error"
+            jobs[job_id]["error"] = str(exc)
+    finally:
+        try:
+            os.remove(video_path)
+        except Exception:
+            pass
+
+def _run_detect_image_job(job_id: str, image_bytes: bytes):
+    with jobs_lock:
+        jobs[job_id]["status"] = "processing"
+    try:
+        result_bytes = detect_image_task(image_bytes)
+        with jobs_lock:
+            jobs[job_id]["status"] = "done"
+            jobs[job_id]["progress"] = 100
+            jobs[job_id]["result_bytes"] = result_bytes
+    except Exception as exc:
+        with jobs_lock:
+            jobs[job_id]["status"] = "error"
+            jobs[job_id]["error"] = str(exc)
+
 def save_upload_file(upload_file, destination):
     with open(destination, "wb") as buffer:
         shutil.copyfileobj(upload_file.file, buffer)
@@ -409,12 +448,18 @@ async def job_result(job_id: str):
     if job["status"] != "done":
         return JSONResponse({"status": job["status"], "message": "Job noch nicht fertig"}, status_code=202)
 
-    result_path = job["result_path"]
+    # Bild-Job
+    if job.get("result_bytes") is not None:
+        data = job["result_bytes"]
+        with jobs_lock:
+            jobs.pop(job_id, None)
+        return Response(content=data, media_type="image/jpeg")
 
+    # Video-Job
+    result_path = job["result_path"]
     def iterfile():
         with open(result_path, "rb") as f:
             yield from f
-        # Aufräumen nach dem Senden
         try:
             os.remove(result_path)
         except Exception:
@@ -427,38 +472,37 @@ async def job_result(job_id: str):
 @app.post("/detect_faces_in_video")
 async def detect_faces_in_video(video_file: UploadFile = File(...)):
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp_video:
-            tmp_video_path = tmp_video.name
+        tmp_suffix = uuid.uuid4().hex
+        tmp_video_path = os.path.join(tempfile.gettempdir(), f"upload_dv_{tmp_suffix}.mp4")
+        out_path = os.path.join(tempfile.gettempdir(), f"result_dv_{tmp_suffix}.mp4")
 
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(None, save_upload_file, video_file, tmp_video_path)
 
-        out_path = os.path.join(tempfile.gettempdir(), f"detected_video_{os.getpid()}.mp4")
-        await loop.run_in_executor(thread_executor, detect_video_task, tmp_video_path, out_path)
+        job_id = str(uuid.uuid4())
+        with jobs_lock:
+            jobs[job_id] = {"status": "pending", "progress": 0, "result_path": None,
+                            "result_bytes": None, "error": None, "created_at": time.time()}
 
-        os.remove(tmp_video_path)
-
-        def iterfile():
-            with open(out_path, "rb") as f:
-                yield from f
-            try:
-                os.remove(out_path)
-            except Exception:
-                pass
-
-        return StreamingResponse(iterfile(), media_type="video/mp4")
+        thread_executor.submit(_run_detect_video_job, job_id, tmp_video_path, out_path)
+        return JSONResponse({"job_id": job_id, "status": "pending"})
     except Exception as e:
-        return {"status": "error", "message": str(e)}
+        return JSONResponse({"status": "error", "message": str(e)}, status_code=500)
+
 
 @app.post("/detect_faces_in_image")
 async def detect_faces_in_image(image: UploadFile = File(...)):
     try:
         image_bytes = await image.read()
-        loop = asyncio.get_event_loop()
-        processed_image_bytes = await loop.run_in_executor(thread_executor, detect_image_task, image_bytes)
-        return Response(content=processed_image_bytes, media_type="image/jpeg")
+        job_id = str(uuid.uuid4())
+        with jobs_lock:
+            jobs[job_id] = {"status": "pending", "progress": 0, "result_path": None,
+                            "result_bytes": None, "error": None, "created_at": time.time()}
+
+        thread_executor.submit(_run_detect_image_job, job_id, image_bytes)
+        return JSONResponse({"job_id": job_id, "status": "pending"})
     except Exception as e:
-        return {"status": "error", "message": str(e)}
+        return JSONResponse({"status": "error", "message": str(e)}, status_code=500)
 
 @app.post("/set_live_target")
 async def set_live_target(target_image: UploadFile = File(...)):
