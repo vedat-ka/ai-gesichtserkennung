@@ -16,6 +16,8 @@ function App() {
   // States for Finding Face in Group
   const [targetImage, setTargetImage] = useState(null);
   const [groupImage, setGroupImage] = useState(null);
+  const [targetImagePreview, setTargetImagePreview] = useState(null);
+  const [groupImagePreview, setGroupImagePreview] = useState(null);
   const [findResult, setFindResult] = useState(null);
   const [findLoading, setFindLoading] = useState(false);
   const [findErrorMsg, setFindErrorMsg] = useState("");
@@ -47,6 +49,22 @@ function App() {
     if (file) {
       setImage2(file);
       setImage2Preview(URL.createObjectURL(file));
+    }
+  };
+
+  const handleTargetImageChange = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setTargetImage(file);
+      setTargetImagePreview(URL.createObjectURL(file));
+    }
+  };
+
+  const handleGroupImageChange = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setGroupImage(file);
+      setGroupImagePreview(URL.createObjectURL(file));
     }
   };
 
@@ -236,11 +254,13 @@ function App() {
           <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
             <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
               <h3>Person A (Ziel)</h3>
-              <input type="file" accept="image/*" onChange={(e) => setTargetImage(e.target.files[0])} style={{ width: "100%" }} />
+              <input type="file" accept="image/*" onChange={handleTargetImageChange} style={{ width: "100%" }} />
+              {targetImagePreview && <img src={targetImagePreview} alt="Preview Target" style={{ maxWidth: '100%', marginTop: '10px', borderRadius: '8px' }} />}
             </div>
             <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
               <h3>Gruppenbild</h3>
-              <input type="file" accept="image/*" onChange={(e) => setGroupImage(e.target.files[0])} style={{ width: "100%" }} />
+              <input type="file" accept="image/*" onChange={handleGroupImageChange} style={{ width: "100%" }} />
+              {groupImagePreview && <img src={groupImagePreview} alt="Preview Group" style={{ maxWidth: '100%', marginTop: '10px', borderRadius: '8px' }} />}
             </div>
           </div>
           <button onClick={handleFind} disabled={findLoading} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: findLoading ? "#ccc" : "#007bff", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
