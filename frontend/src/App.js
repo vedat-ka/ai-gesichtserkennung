@@ -16,10 +16,17 @@ function App() {
   const [gpuInfo, setGpuInfo] = useState(null);
 
   useEffect(() => {
-    fetch("http://localhost:8000/gpu_info")
-      .then(r => r.json())
-      .then(data => setGpuInfo(data))
-      .catch(() => setGpuInfo(null));
+    let attempts = 0;
+    const tryFetch = () => {
+      fetch("http://localhost:8000/gpu_info")
+        .then(r => r.json())
+        .then(data => setGpuInfo(data))
+        .catch(() => {
+          attempts++;
+          if (attempts < 30) setTimeout(tryFetch, 3000); // alle 3s bis max 90s
+        });
+    };
+    tryFetch();
   }, []);
 
   // States for Face Matching

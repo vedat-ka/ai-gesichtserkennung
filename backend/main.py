@@ -250,22 +250,17 @@ def find_face_in_video_task(target_bytes, video_path, out_path, progress_callbac
 # --- FastAPI App ---
 
 live_target_embedding = None
-app_live = None
 
 # ThreadPoolExecutor: 4 Worker-Threads, jeder cached sein Modell
 thread_executor = ThreadPoolExecutor(max_workers=4)
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    global app_live
-    print(f"Lade CNN Modelle für Live-Feed (Provider: {ACTIVE_PROVIDER})...")
-    loop = asyncio.get_event_loop()
-    def _load():
-        a = FaceAnalysis(name='buffalo_l', providers=[ACTIVE_PROVIDER, 'CPUExecutionProvider'])
-        a.prepare(ctx_id=0, det_size=(640, 640))
-        return a
-    app_live = await loop.run_in_executor(thread_executor, _load)
-    print("Modelle geladen!")
+    # Kein blockierendes Modell-Laden beim Start → Server startet sofort
+    # Modell wird lazy beim ersten Request geladen (get_face_app())
+    print(f"[GPU] Server startet mit Provider: {ACTIVE_PROVIDER}")
+    print(f"[GPU] Verfügbare Provider: {_AVAILABLE_PROVIDERS}")
+    print("Server bereit! Modelle werden beim ersten Request geladen.")
     yield
     thread_executor.shutdown(wait=False)
 
@@ -517,15 +512,16 @@ async def set_live_target(target_image: UploadFile = File(...)):
 
 def generate_frames(camera_url):
     global live_target_embedding
-    if camera_url.isdigit():
+    if str(camera_url).isdigit():
         camera_url = int(camera_url)
     cap = cv2.VideoCapture(camera_url)
+    face_app = get_face_app()   # lazy init mit DML im Live-Thread
     while True:
         success, frame = cap.read()
         if not success:
             break
-        if live_target_embedding is not None and app_live is not None:
-            faces = app_live.get(frame)
+        if live_target_embedding is not None:
+            faces = face_app.get(frame)
             for face in faces:
                 sim = np.dot(live_target_embedding, face.embedding) / (
                     np.linalg.norm(live_target_embedding) * np.linalg.norm(face.embedding)
@@ -546,4 +542,4 @@ async def video_feed(url: str = "0"):
 if __name__ == "__main__":
     import uvicorn
     multiprocessing.freeze_support()
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=8000, reload=False)
