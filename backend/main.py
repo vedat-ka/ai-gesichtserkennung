@@ -2,8 +2,9 @@ import cv2
 import numpy as np
 import json
 from fastapi import FastAPI, UploadFile, File
-from fastapi.responses import StreamingResponse, Response, JSONResponse, FileResponse
+from fastapi.responses import StreamingResponse, Response, JSONResponse, FileResponse, HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from insightface.app import FaceAnalysis
 from contextlib import asynccontextmanager
 import tempfile
@@ -659,6 +660,23 @@ def generate_frames(camera_url):
 @app.get("/video_feed")
 async def video_feed(url: str = "0"):
     return StreamingResponse(generate_frames(url), media_type="multipart/x-mixed-replace; boundary=frame")
+
+# ── React Frontend statisch ausliefern ──────────────────────────────────────
+FRONTEND_BUILD = os.path.join(os.path.dirname(__file__), "..", "frontend", "build")
+
+if os.path.isdir(FRONTEND_BUILD):
+    # Statische Assets (JS, CSS, Bilder …)
+    app.mount("/static", StaticFiles(directory=os.path.join(FRONTEND_BUILD, "static")), name="static")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str):
+        """Liefert index.html für alle nicht-API-Routen (SPA Catch-All)."""
+        # Datei direkt im Build-Root (z.B. favicon.ico, manifest.json …)
+        file_path = os.path.join(FRONTEND_BUILD, full_path)
+        if full_path and os.path.isfile(file_path):
+            return FileResponse(file_path)
+        index = os.path.join(FRONTEND_BUILD, "index.html")
+        return HTMLResponse(open(index, encoding="utf-8").read())
 
 if __name__ == "__main__":
     import uvicorn
