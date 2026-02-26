@@ -14,7 +14,35 @@ import threading
 import multiprocessing
 import uuid
 import time
+import subprocess
 import onnxruntime as ort
+
+FFMPEG_PATH = r"C:\Users\mail\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.0.1-full_build\bin\ffmpeg.exe"
+
+def reencode_to_h264(input_path: str) -> str:
+    """
+    Konvertiert ein OpenCV-mp4v Video in H.264 (browser-kompatibel).
+    Gibt den Pfad zur neuen Datei zurück und löscht die Originaldatei.
+    """
+    out_path = input_path.replace(".mp4", "_h264.mp4")
+    cmd = [
+        FFMPEG_PATH,
+        "-y",                    # überschreiben ohne Nachfrage
+        "-i", input_path,
+        "-c:v", "libx264",       # H.264 Codec
+        "-preset", "fast",       # schnelle Enkodierung
+        "-crf", "23",            # Qualität (0=beste, 51=schlechteste)
+        "-pix_fmt", "yuv420p",   # Browser-Kompatibilität
+        "-movflags", "+faststart", # sofortiges Abspielen im Browser
+        "-an",                   # kein Audio (Gesichtserkennung braucht keins)
+        out_path
+    ]
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        os.remove(input_path)
+    except Exception:
+        pass
+    return out_path
 
 # --- GPU Provider Auswahl ---
 # Priorität: DmlExecutionProvider (Intel Arc / AMD / NVIDIA via DirectX12)
@@ -291,16 +319,20 @@ def _run_video_job(job_id: str, target_bytes: bytes, video_path: str, out_path: 
     """Läuft in einem Worker-Thread; aktualisiert jobs[job_id]."""
     def _progress(pct):
         with jobs_lock:
-            jobs[job_id]["progress"] = pct
+            jobs[job_id]["progress"] = int(pct * 0.9)  # 0-90% für Verarbeitung
 
     with jobs_lock:
         jobs[job_id]["status"] = "processing"
     try:
         find_face_in_video_task(target_bytes, video_path, out_path, progress_callback=_progress)
+        # H.264 Re-Encoding für Browser-Kompatibilität (90→100%)
+        with jobs_lock:
+            jobs[job_id]["progress"] = 90
+        final_path = reencode_to_h264(out_path)
         with jobs_lock:
             jobs[job_id]["status"] = "done"
             jobs[job_id]["progress"] = 100
-            jobs[job_id]["result_path"] = out_path
+            jobs[job_id]["result_path"] = final_path
     except Exception as exc:
         with jobs_lock:
             jobs[job_id]["status"] = "error"
@@ -314,15 +346,18 @@ def _run_video_job(job_id: str, target_bytes: bytes, video_path: str, out_path: 
 def _run_detect_video_job(job_id: str, video_path: str, out_path: str):
     def _progress(pct):
         with jobs_lock:
-            jobs[job_id]["progress"] = pct
+            jobs[job_id]["progress"] = int(pct * 0.9)  # 0-90%
     with jobs_lock:
         jobs[job_id]["status"] = "processing"
     try:
         detect_video_task(video_path, out_path, progress_callback=_progress)
         with jobs_lock:
+            jobs[job_id]["progress"] = 90
+        final_path = reencode_to_h264(out_path)
+        with jobs_lock:
             jobs[job_id]["status"] = "done"
             jobs[job_id]["progress"] = 100
-            jobs[job_id]["result_path"] = out_path
+            jobs[job_id]["result_path"] = final_path
     except Exception as exc:
         with jobs_lock:
             jobs[job_id]["status"] = "error"
