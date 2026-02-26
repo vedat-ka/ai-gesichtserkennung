@@ -10,20 +10,46 @@ function loadJob() {
   try { return JSON.parse(localStorage.getItem(LS_KEY)); } catch { return null; }
 }
 
+const API = "http://localhost:8000";
+
 function App() {
   // Global Settings
   const [selectedModel, setSelectedModel] = useState("buffalo_l");
   const [gpuInfo, setGpuInfo] = useState(null);
 
+  // --- Ergebnis-Galerie ---
+  const [savedResults, setSavedResults] = useState([]);
+  const [selectedResult, setSelectedResult] = useState(null);   // { filename, label, media_type, created_at }
+  const [galleryOpen, setGalleryOpen] = useState(false);
+
+  const fetchSavedResults = () => {
+    fetch(`${API}/results`)
+      .then(r => r.json())
+      .then(data => setSavedResults(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    fetchSavedResults();
+    const interval = setInterval(fetchSavedResults, 10000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const handleDeleteResult = async (filename) => {
+    await fetch(`${API}/results/${encodeURIComponent(filename)}`, { method: "DELETE" });
+    if (selectedResult?.filename === filename) setSelectedResult(null);
+    fetchSavedResults();
+  };
+
   useEffect(() => {
     let attempts = 0;
     const tryFetch = () => {
-      fetch("http://localhost:8000/gpu_info")
+      fetch(`${API}/gpu_info`)
         .then(r => r.json())
         .then(data => setGpuInfo(data))
         .catch(() => {
           attempts++;
-          if (attempts < 30) setTimeout(tryFetch, 3000); // alle 3s bis max 90s
+          if (attempts < 30) setTimeout(tryFetch, 3000);
         });
     };
     tryFetch();
@@ -67,20 +93,20 @@ function App() {
     const { job_id } = saved;
 
     // Sofort Status vom Server holen
-    fetch(`http://localhost:8000/job_status/${job_id}`)
+    fetch(`${API}/job_status/${job_id}`)
       .then(r => r.json())
       .then(statusData => {
         if (statusData.status === "done") {
-          // Job fertig, Ergebnis direkt laden
           setVideoStatus("✅ Fertig! Lade Ergebnis...");
           setVideoProgress(100);
-          fetch(`http://localhost:8000/job_result/${job_id}`)
+          fetch(`${API}/job_result/${job_id}`)
             .then(r => r.blob())
             .then(blob => {
               setVideoResultUrl(URL.createObjectURL(blob));
               setVideoStatus("✅ Fertig!");
               setVideoLoading(false);
               saveJob(null);
+              fetchSavedResults();
             });
         } else if (statusData.status === "error") {
           setVideoErrorMsg(statusData.error || "Fehler bei der Verarbeitung");
@@ -105,7 +131,7 @@ function App() {
     if (pollingRef.current) clearInterval(pollingRef.current);
     pollingRef.current = setInterval(async () => {
       try {
-        const statusRes = await fetch(`http://localhost:8000/job_status/${job_id}`);
+        const statusRes = await fetch(`${API}/job_status/${job_id}`);
         const statusData = await statusRes.json();
         setVideoProgress(statusData.progress || 0);
 
@@ -113,13 +139,14 @@ function App() {
           clearInterval(pollingRef.current);
           pollingRef.current = null;
           setVideoStatus("Fertig! Video wird geladen...");
-          const resultRes = await fetch(`http://localhost:8000/job_result/${job_id}`);
+          const resultRes = await fetch(`${API}/job_result/${job_id}`);
           const blob = await resultRes.blob();
           setVideoResultUrl(URL.createObjectURL(blob));
           setVideoStatus("✅ Fertig!");
           setVideoProgress(100);
           setVideoLoading(false);
           saveJob(null);
+          fetchSavedResults();
         } else if (statusData.status === "error") {
           clearInterval(pollingRef.current);
           pollingRef.current = null;
@@ -237,7 +264,7 @@ function App() {
     formData.append("image2", image2);
     formData.append("model_name", selectedModel);
     try {
-      const response = await fetch("http://localhost:8000/match_faces", { method: "POST", body: formData });
+      const response = await fetch(`${API}/match_faces`, { method: "POST", body: formData });
       const data = await response.json();
       if (data.status === "error") setMatchErrorMsg(data.message);
       else setMatchResult(data);
@@ -262,7 +289,7 @@ function App() {
     formData.append("group_image", groupImage);
     formData.append("model_name", selectedModel);
     try {
-      const response = await fetch("http://localhost:8000/find_face_in_group", { method: "POST", body: formData });
+      const response = await fetch(`${API}/find_face_in_group`, { method: "POST", body: formData });
       const data = await response.json();
       if (data.status === "error") {
         setFindErrorMsg(data.message);
@@ -294,7 +321,7 @@ function App() {
 
     try {
       // 1) Upload → sofort 200 mit job_id
-      const uploadRes = await fetch("http://localhost:8000/find_face_in_video", {
+      const uploadRes = await fetch(`${API}/find_face_in_video`, {
         method: "POST",
         body: formData,
       });
@@ -327,7 +354,7 @@ function App() {
     const formData = new FormData();
     formData.append("video_file", detectVideoFile);
     try {
-      const uploadRes = await fetch("http://localhost:8000/detect_faces_in_video", { method: "POST", body: formData });
+      const uploadRes = await fetch(`${API}/detect_faces_in_video`, { method: "POST", body: formData });
       if (!uploadRes.ok) throw new Error("Upload fehlgeschlagen");
       const { job_id } = await uploadRes.json();
 
@@ -335,16 +362,17 @@ function App() {
       if (detectVideoPollingRef.current) clearInterval(detectVideoPollingRef.current);
       detectVideoPollingRef.current = setInterval(async () => {
         try {
-          const s = await fetch(`http://localhost:8000/job_status/${job_id}`).then(r => r.json());
+          const s = await fetch(`${API}/job_status/${job_id}`).then(r => r.json());
           setDetectVideoProgress(s.progress || 0);
           if (s.status === "done") {
             clearInterval(detectVideoPollingRef.current);
             setDetectVideoStatus("Fertig! Video wird geladen...");
-            const blob = await fetch(`http://localhost:8000/job_result/${job_id}`).then(r => r.blob());
+            const blob = await fetch(`${API}/job_result/${job_id}`).then(r => r.blob());
             setDetectVideoResultUrl(URL.createObjectURL(blob));
             setDetectVideoStatus("✅ Fertig!");
             setDetectVideoProgress(100);
             setDetectVideoLoading(false);
+            fetchSavedResults();
           } else if (s.status === "error") {
             clearInterval(detectVideoPollingRef.current);
             setDetectVideoErrorMsg(s.error || "Verarbeitungsfehler");
@@ -374,19 +402,20 @@ function App() {
     const formData = new FormData();
     formData.append("image", detectImageFile);
     try {
-      const uploadRes = await fetch("http://localhost:8000/detect_faces_in_image", { method: "POST", body: formData });
+      const uploadRes = await fetch(`${API}/detect_faces_in_image`, { method: "POST", body: formData });
       if (!uploadRes.ok) throw new Error("Upload fehlgeschlagen");
       const { job_id } = await uploadRes.json();
 
       if (detectImagePollingRef.current) clearInterval(detectImagePollingRef.current);
       detectImagePollingRef.current = setInterval(async () => {
         try {
-          const s = await fetch(`http://localhost:8000/job_status/${job_id}`).then(r => r.json());
+          const s = await fetch(`${API}/job_status/${job_id}`).then(r => r.json());
           if (s.status === "done") {
             clearInterval(detectImagePollingRef.current);
-            const blob = await fetch(`http://localhost:8000/job_result/${job_id}`).then(r => r.blob());
+            const blob = await fetch(`${API}/job_result/${job_id}`).then(r => r.blob());
             setDetectImageResultUrl(URL.createObjectURL(blob));
             setDetectImageLoading(false);
+            fetchSavedResults();
           } else if (s.status === "error") {
             clearInterval(detectImagePollingRef.current);
             setDetectImageErrorMsg(s.error || "Verarbeitungsfehler");
@@ -416,7 +445,7 @@ function App() {
     formData.append("model_name", selectedModel);
     
     try {
-      const response = await fetch("http://localhost:8000/set_live_target", { method: "POST", body: formData });
+      const response = await fetch(`${API}/set_live_target`, { method: "POST", body: formData });
       const data = await response.json();
       if (data.status === "error") {
         setLiveErrorMsg(data.message);
@@ -479,6 +508,102 @@ function App() {
           </span>
         </div>
       )}
+
+      {/* ── Ergebnis-Galerie ── */}
+      <div style={{
+        marginBottom: "24px", padding: "16px 20px",
+        backgroundColor: "#f8f9fa", borderRadius: "10px",
+        border: "1px solid #dee2e6", maxWidth: "900px", margin: "0 auto 24px auto"
+      }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: galleryOpen ? "14px" : "0" }}>
+          <h3 style={{ margin: 0, fontSize: "16px" }}>
+            🗂️ Gespeicherte Ergebnisse
+            {savedResults.length > 0 && (
+              <span style={{ marginLeft: "8px", backgroundColor: "#6c757d", color: "#fff", borderRadius: "12px", padding: "2px 8px", fontSize: "12px" }}>
+                {savedResults.length}
+              </span>
+            )}
+          </h3>
+          <button
+            onClick={() => { setGalleryOpen(o => !o); fetchSavedResults(); }}
+            style={{ padding: "5px 14px", cursor: "pointer", border: "1px solid #adb5bd", borderRadius: "6px", backgroundColor: "#fff", fontSize: "13px" }}
+          >
+            {galleryOpen ? "▲ Schließen" : "▼ Öffnen"}
+          </button>
+        </div>
+
+        {galleryOpen && (
+          savedResults.length === 0 ? (
+            <p style={{ color: "#888", fontSize: "14px", textAlign: "center", margin: "10px 0" }}>
+              Noch keine Ergebnisse gespeichert.
+            </p>
+          ) : (
+            <div>
+              {/* Dropdown */}
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "14px" }}>
+                <label style={{ fontWeight: "bold", fontSize: "14px", whiteSpace: "nowrap" }}>Ergebnis wählen:</label>
+                <select
+                  value={selectedResult ? selectedResult.filename : ""}
+                  onChange={e => {
+                    const found = savedResults.find(r => r.filename === e.target.value);
+                    setSelectedResult(found || null);
+                  }}
+                  style={{ flex: 1, padding: "7px 10px", borderRadius: "6px", border: "1px solid #ced4da", fontSize: "14px" }}
+                >
+                  <option value="">— Bitte wählen —</option>
+                  {savedResults.map(r => (
+                    <option key={r.filename} value={r.filename}>
+                      [{r.created_at}] {r.label} – {r.filename.slice(-20)}
+                    </option>
+                  ))}
+                </select>
+                {selectedResult && (
+                  <button
+                    onClick={() => handleDeleteResult(selectedResult.filename)}
+                    title="Ergebnis löschen"
+                    style={{ padding: "7px 12px", cursor: "pointer", border: "1px solid #dc3545", borderRadius: "6px", backgroundColor: "#fff5f5", color: "#dc3545", fontWeight: "bold", fontSize: "13px" }}
+                  >
+                    🗑 Löschen
+                  </button>
+                )}
+              </div>
+
+              {/* Vorschau */}
+              {selectedResult && (
+                <div style={{ textAlign: "center", backgroundColor: "#fff", borderRadius: "8px", padding: "12px", border: "1px solid #dee2e6" }}>
+                  <p style={{ margin: "0 0 10px 0", fontSize: "13px", color: "#555" }}>
+                    <strong>{selectedResult.label}</strong> &nbsp;·&nbsp; {selectedResult.created_at}
+                  </p>
+                  {selectedResult.media_type === "video/mp4" ? (
+                    <video
+                      key={selectedResult.filename}
+                      src={`${API}/results/${encodeURIComponent(selectedResult.filename)}`}
+                      controls
+                      style={{ maxWidth: "100%", maxHeight: "420px", borderRadius: "8px" }}
+                    />
+                  ) : (
+                    <img
+                      key={selectedResult.filename}
+                      src={`${API}/results/${encodeURIComponent(selectedResult.filename)}`}
+                      alt={selectedResult.label}
+                      style={{ maxWidth: "100%", maxHeight: "420px", borderRadius: "8px" }}
+                    />
+                  )}
+                  <div style={{ marginTop: "10px" }}>
+                    <a
+                      href={`${API}/results/${encodeURIComponent(selectedResult.filename)}`}
+                      download={selectedResult.filename}
+                      style={{ padding: "7px 18px", backgroundColor: "#0d6efd", color: "#fff", borderRadius: "6px", textDecoration: "none", fontSize: "13px", fontWeight: "bold" }}
+                    >
+                      ⬇ Herunterladen
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        )}
+      </div>
 
       <div style={{ marginBottom: "30px", padding: "15px", backgroundColor: "#f0f0f0", borderRadius: "8px", maxWidth: "600px", margin: "0 auto 30px auto" }}>
         <label style={{ fontWeight: "bold", marginRight: "10px" }}>Wähle das KI-Modell:</label>
@@ -661,8 +786,8 @@ function App() {
             <div style={{ marginTop: "20px" }}>
               <h3>Live Feed</h3>
               <img 
-                src={`http://localhost:8000/video_feed?url=${encodeURIComponent(cameraUrl)}&model_name=${selectedModel}`} 
-                alt="Live Stream" 
+              src={`${API}/video_feed?url=${encodeURIComponent(cameraUrl)}&model_name=${selectedModel}`}
+                alt="Live Stream"
                 style={{ maxWidth: '100%', borderRadius: '8px', border: "2px solid #d63384" }} 
               />
             </div>

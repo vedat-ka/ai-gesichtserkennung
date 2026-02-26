@@ -1,7 +1,8 @@
 import cv2
 import numpy as np
+import json
 from fastapi import FastAPI, UploadFile, File
-from fastapi.responses import StreamingResponse, Response, JSONResponse
+from fastapi.responses import StreamingResponse, Response, JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from insightface.app import FaceAnalysis
 from contextlib import asynccontextmanager
@@ -18,6 +19,40 @@ import subprocess
 import onnxruntime as ort
 
 FFMPEG_PATH = r"C:\Users\mail\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.0.1-full_build\bin\ffmpeg.exe"
+
+# --- Ergebnisse dauerhaft speichern ---
+RESULTS_DIR = os.path.join(os.path.dirname(__file__), "results")
+RESULTS_META = os.path.join(RESULTS_DIR, "results_meta.json")
+os.makedirs(RESULTS_DIR, exist_ok=True)
+
+_results_lock = threading.Lock()
+
+def load_results_meta() -> list:
+    if not os.path.exists(RESULTS_META):
+        return []
+    try:
+        with open(RESULTS_META, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+def save_results_meta(entries: list):
+    with open(RESULTS_META, "w", encoding="utf-8") as f:
+        json.dump(entries, f, ensure_ascii=False, indent=2)
+
+def register_result(filename: str, label: str, media_type: str):
+    """Fügt einen neuen Eintrag in die Ergebnisliste ein (Thread-safe)."""
+    with _results_lock:
+        entries = load_results_meta()
+        entries.insert(0, {
+            "filename": filename,
+            "label": label,
+            "media_type": media_type,  # "video/mp4" oder "image/jpeg"
+            "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        })
+        # Maximal 100 Einträge behalten
+        entries = entries[:100]
+        save_results_meta(entries)
 
 def reencode_to_h264(input_path: str) -> str:
     """
@@ -310,6 +345,41 @@ async def gpu_info():
         "available_providers": _AVAILABLE_PROVIDERS,
         "gpu_acceleration": ACTIVE_PROVIDER != "CPUExecutionProvider",
     })
+
+@app.get("/results")
+async def list_results():
+    """Gibt alle gespeicherten Ergebnisse als Liste zurück."""
+    with _results_lock:
+        entries = load_results_meta()
+    # Nur Einträge zurückgeben, deren Datei noch existiert
+    valid = [e for e in entries if os.path.exists(os.path.join(RESULTS_DIR, e["filename"]))]
+    return JSONResponse(valid)
+
+@app.get("/results/{filename}")
+async def get_result_file(filename: str):
+    """Liefert eine gespeicherte Ergebnis-Datei aus."""
+    safe_name = os.path.basename(filename)
+    file_path = os.path.join(RESULTS_DIR, safe_name)
+    if not os.path.exists(file_path):
+        return JSONResponse({"error": "Datei nicht gefunden"}, status_code=404)
+    media_type = "video/mp4" if safe_name.endswith(".mp4") else "image/jpeg"
+    return FileResponse(file_path, media_type=media_type, filename=safe_name)
+
+@app.delete("/results/{filename}")
+async def delete_result_file(filename: str):
+    """Löscht eine gespeicherte Ergebnis-Datei."""
+    safe_name = os.path.basename(filename)
+    file_path = os.path.join(RESULTS_DIR, safe_name)
+    try:
+        if os.path.exists(file_path):
+            os.remove(file_path)
+    except Exception:
+        pass
+    with _results_lock:
+        entries = load_results_meta()
+        entries = [e for e in entries if e["filename"] != safe_name]
+        save_results_meta(entries)
+    return JSONResponse({"status": "deleted"})
 # jobs[job_id] = {"status": "pending"|"processing"|"done"|"error",
 #                 "progress": 0-100, "result_path": str|None, "error": str|None}
 jobs: dict = {}
@@ -329,6 +399,11 @@ def _run_video_job(job_id: str, target_bytes: bytes, video_path: str, out_path: 
         with jobs_lock:
             jobs[job_id]["progress"] = 90
         final_path = reencode_to_h264(out_path)
+        # Dauerhaft in results/ speichern
+        stored_filename = f"find_face_{job_id}.mp4"
+        stored_path = os.path.join(RESULTS_DIR, stored_filename)
+        shutil.copy2(final_path, stored_path)
+        register_result(stored_filename, "Person im Video finden", "video/mp4")
         with jobs_lock:
             jobs[job_id]["status"] = "done"
             jobs[job_id]["progress"] = 100
@@ -354,6 +429,11 @@ def _run_detect_video_job(job_id: str, video_path: str, out_path: str):
         with jobs_lock:
             jobs[job_id]["progress"] = 90
         final_path = reencode_to_h264(out_path)
+        # Dauerhaft in results/ speichern
+        stored_filename = f"detect_video_{job_id}.mp4"
+        stored_path = os.path.join(RESULTS_DIR, stored_filename)
+        shutil.copy2(final_path, stored_path)
+        register_result(stored_filename, "Gesichter im Video erkennen", "video/mp4")
         with jobs_lock:
             jobs[job_id]["status"] = "done"
             jobs[job_id]["progress"] = 100
@@ -373,6 +453,12 @@ def _run_detect_image_job(job_id: str, image_bytes: bytes):
         jobs[job_id]["status"] = "processing"
     try:
         result_bytes = detect_image_task(image_bytes)
+        # Dauerhaft in results/ speichern
+        stored_filename = f"detect_image_{job_id}.jpg"
+        stored_path = os.path.join(RESULTS_DIR, stored_filename)
+        with open(stored_path, "wb") as f:
+            f.write(result_bytes)
+        register_result(stored_filename, "Gesichter im Bild erkennen", "image/jpeg")
         with jobs_lock:
             jobs[job_id]["status"] = "done"
             jobs[job_id]["progress"] = 100
