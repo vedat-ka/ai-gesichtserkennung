@@ -7,6 +7,8 @@ function App() {
   // States for Face Matching
   const [image1, setImage1] = useState(null);
   const [image2, setImage2] = useState(null);
+  const [image1Preview, setImage1Preview] = useState(null);
+  const [image2Preview, setImage2Preview] = useState(null);
   const [matchResult, setMatchResult] = useState(null);
   const [matchLoading, setMatchLoading] = useState(false);
   const [matchErrorMsg, setMatchErrorMsg] = useState("");
@@ -32,6 +34,21 @@ function App() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [liveErrorMsg, setLiveErrorMsg] = useState("");
 
+  const handleImage1Change = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setImage1(file);
+      setImage1Preview(URL.createObjectURL(file));
+    }
+  };
+
+  const handleImage2Change = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setImage2(file);
+      setImage2Preview(URL.createObjectURL(file));
+    }
+  };
 
   const handleMatch = async () => {
     if (!image1 || !image2) {
@@ -121,7 +138,6 @@ function App() {
     }
     setLiveErrorMsg("");
     
-    // 1. Setze das Zielbild im Backend
     const formData = new FormData();
     formData.append("target_image", liveTargetImage);
     formData.append("model_name", selectedModel);
@@ -133,7 +149,6 @@ function App() {
         setLiveErrorMsg(data.message);
         return;
       }
-      // 2. Starte Stream (durch Setzen des State wird das <img> gerendert)
       setIsStreaming(true);
     } catch (error) {
       setLiveErrorMsg("Fehler beim Setzen des Zielbildes.");
@@ -185,17 +200,18 @@ function App() {
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "30px" }}>
       
-        {/* Section 1: Face Matching */}
         <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
           <h2>1. Gesichter vergleichen</h2>
           <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
             <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
               <h3>Person A</h3>
-              <input type="file" accept="image/*" onChange={(e) => setImage1(e.target.files[0])} style={{ width: "100%" }} />
+              <input type="file" accept="image/*" onChange={handleImage1Change} style={{ width: "100%" }} />
+              {image1Preview && <img src={image1Preview} alt="Preview A" style={{ maxWidth: '100%', marginTop: '10px', borderRadius: '8px' }} />}
             </div>
             <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
               <h3>Person B</h3>
-              <input type="file" accept="image/*" onChange={(e) => setImage2(e.target.files[0])} style={{ width: "100%" }} />
+              <input type="file" accept="image/*" onChange={handleImage2Change} style={{ width: "100%" }} />
+              {image2Preview && <img src={image2Preview} alt="Preview B" style={{ maxWidth: '100%', marginTop: '10px', borderRadius: '8px' }} />}
             </div>
           </div>
           <button onClick={handleMatch} disabled={matchLoading} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: matchLoading ? "#ccc" : "#000", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
@@ -205,13 +221,16 @@ function App() {
           {matchResult && (
             <div style={{ marginTop: "20px", padding: "15px", backgroundColor: matchResult.match ? "#e6fffa" : "#fff5f5", border: `2px solid ${matchResult.match ? "#38b2ac" : "#fc8181"}`, borderRadius: "8px" }}>
               <h2>{matchResult.match ? "✅ Match!" : "❌ Kein Match."}</h2>
-              <p style={{ fontSize: "16px" }}>Ähnlichkeit: <strong>{(matchResult.similarity_score * 100).toFixed(2)}%</strong></p>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', marginTop: '15px' }}>
+                {image1Preview && <img src={image1Preview} alt="Result A" style={{ maxWidth: '45%', borderRadius: '8px' }} />}
+                {image2Preview && <img src={image2Preview} alt="Result B" style={{ maxWidth: '45%', borderRadius: '8px' }} />}
+              </div>
+              <p style={{ fontSize: "16px", marginTop: '15px' }}>Ähnlichkeit: <strong>{(matchResult.similarity_score * 100).toFixed(2)}%</strong></p>
               <p style={{ fontSize: "12px", color: "#555" }}>Modell: {matchResult.model_used}</p>
             </div>
           )}
         </div>
 
-        {/* Section 2: Find Face in Group */}
         <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
           <h2>2. Person im Gruppenbild finden</h2>
           <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
@@ -238,7 +257,6 @@ function App() {
           )}
         </div>
 
-        {/* Section 3: Find Face in Video */}
         <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
           <h2>3. Person im Video finden</h2>
           <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
@@ -263,7 +281,6 @@ function App() {
           )}
         </div>
 
-        {/* Section 4: Live Camera */}
         <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
           <h2>4. Live-Kamera Überwachung</h2>
           <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
