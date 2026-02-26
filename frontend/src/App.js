@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 
 function App() {
   // Global Settings
@@ -172,10 +172,10 @@ function App() {
   };
 
   return (
-    <div style={{ maxWidth: "800px", margin: "0 auto", padding: "40px", fontFamily: "sans-serif", textAlign: "center" }}>
+    <div style={{ maxWidth: "1400px", margin: "0 auto", padding: "20px", fontFamily: "sans-serif", textAlign: "center" }}>
       <h1>Gesichtserkennung AI</h1>
       
-      <div style={{ marginBottom: "30px", padding: "15px", backgroundColor: "#f0f0f0", borderRadius: "8px" }}>
+      <div style={{ marginBottom: "30px", padding: "15px", backgroundColor: "#f0f0f0", borderRadius: "8px", maxWidth: "600px", margin: "0 auto 30px auto" }}>
         <label style={{ fontWeight: "bold", marginRight: "10px" }}>Wähle das KI-Modell:</label>
         <select value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} style={{ padding: "8px", borderRadius: "4px", border: "1px solid #ccc" }}>
           <option value="buffalo_l">Buffalo Large (Genau, Langsamer)</option>
@@ -183,129 +183,132 @@ function App() {
         </select>
       </div>
 
-      {/* Section 1: Face Matching */}
-      <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", marginBottom: "40px" }}>
-        <h2>1. Gesichter vergleichen</h2>
-        <div style={{ display: "flex", justifyContent: "center", gap: "20px", margin: "30px 0" }}>
-          <div style={{ border: "2px dashed #ccc", padding: "20px", borderRadius: "8px", width: "45%" }}>
-            <h3>Person A</h3>
-            <input type="file" accept="image/*" onChange={(e) => setImage1(e.target.files[0])} />
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "30px" }}>
+      
+        {/* Section 1: Face Matching */}
+        <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
+          <h2>1. Gesichter vergleichen</h2>
+          <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
+            <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
+              <h3>Person A</h3>
+              <input type="file" accept="image/*" onChange={(e) => setImage1(e.target.files[0])} style={{ width: "100%" }} />
+            </div>
+            <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
+              <h3>Person B</h3>
+              <input type="file" accept="image/*" onChange={(e) => setImage2(e.target.files[0])} style={{ width: "100%" }} />
+            </div>
           </div>
-          <div style={{ border: "2px dashed #ccc", padding: "20px", borderRadius: "8px", width: "45%" }}>
-            <h3>Person B</h3>
-            <input type="file" accept="image/*" onChange={(e) => setImage2(e.target.files[0])} />
-          </div>
-        </div>
-        <button onClick={handleMatch} disabled={matchLoading} style={{ padding: "12px 24px", fontSize: "16px", cursor: "pointer", backgroundColor: matchLoading ? "#ccc" : "#000", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold" }}>
-          {matchLoading ? "Berechne..." : "Vergleichen"}
-        </button>
-        {matchErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {matchErrorMsg}</div>}
-        {matchResult && (
-          <div style={{ marginTop: "30px", padding: "25px", backgroundColor: matchResult.match ? "#e6fffa" : "#fff5f5", border: `2px solid ${matchResult.match ? "#38b2ac" : "#fc8181"}`, borderRadius: "8px" }}>
-            <h2>{matchResult.match ? "✅ Match!" : "❌ Kein Match."}</h2>
-            <p style={{ fontSize: "18px" }}>Ähnlichkeit: <strong>{(matchResult.similarity_score * 100).toFixed(2)}%</strong></p>
-            <p style={{ fontSize: "14px", color: "#555" }}>Modell: {matchResult.model_used}</p>
-          </div>
-        )}
-      </div>
-
-      {/* Section 2: Find Face in Group */}
-      <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", marginBottom: "40px" }}>
-        <h2>2. Person im Gruppenbild finden</h2>
-        <div style={{ display: "flex", justifyContent: "center", gap: "20px", margin: "30px 0" }}>
-          <div style={{ border: "2px dashed #ccc", padding: "20px", borderRadius: "8px", width: "45%" }}>
-            <h3>Person A (Ziel)</h3>
-            <input type="file" accept="image/*" onChange={(e) => setTargetImage(e.target.files[0])} />
-          </div>
-          <div style={{ border: "2px dashed #ccc", padding: "20px", borderRadius: "8px", width: "45%" }}>
-            <h3>Gruppenbild</h3>
-            <input type="file" accept="image/*" onChange={(e) => setGroupImage(e.target.files[0])} />
-          </div>
-        </div>
-        <button onClick={handleFind} disabled={findLoading} style={{ padding: "12px 24px", fontSize: "16px", cursor: "pointer", backgroundColor: findLoading ? "#ccc" : "#007bff", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold" }}>
-          {findLoading ? "Suche läuft..." : "Suchen"}
-        </button>
-        {findErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {findErrorMsg}</div>}
-        {findResult && (
-          <div style={{ marginTop: "30px" }}>
-            <h3>Ergebnis</h3>
-            <p style={{fontSize: "18px", fontWeight: "bold"}}>{findResult.matches_found > 0 ? `✅ ${findResult.matches_found} Treffer!` : "❌ Keine Treffer."}</p>
-            <p style={{ fontSize: "14px", color: "#555" }}>Modell: {findResult.model_used}</p>
-            {imageWithBoxes && <img src={imageWithBoxes} alt="Group with detected faces" style={{ maxWidth: '100%', borderRadius: '8px', marginTop: '20px' }} />}
-          </div>
-        )}
-      </div>
-
-      {/* Section 3: Find Face in Video */}
-      <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", marginBottom: "40px" }}>
-        <h2>3. Person im Video finden</h2>
-        <div style={{ display: "flex", justifyContent: "center", gap: "20px", margin: "30px 0" }}>
-          <div style={{ border: "2px dashed #ccc", padding: "20px", borderRadius: "8px", width: "45%" }}>
-            <h3>Person A (Ziel)</h3>
-            <input type="file" accept="image/*" onChange={(e) => setVideoTargetImage(e.target.files[0])} />
-          </div>
-          <div style={{ border: "2px dashed #ccc", padding: "20px", borderRadius: "8px", width: "45%" }}>
-            <h3>Video</h3>
-            <input type="file" accept="video/*" onChange={(e) => setVideoFile(e.target.files[0])} />
-          </div>
-        </div>
-        <button onClick={handleVideoFind} disabled={videoLoading} style={{ padding: "12px 24px", fontSize: "16px", cursor: "pointer", backgroundColor: videoLoading ? "#ccc" : "#28a745", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold" }}>
-          {videoLoading ? "Video wird verarbeitet (kann dauern)..." : "Im Video suchen"}
-        </button>
-        {videoErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {videoErrorMsg}</div>}
-        {videoResultUrl && (
-          <div style={{ marginTop: "30px" }}>
-            <h3>Ergebnis-Video</h3>
-            <video src={videoResultUrl} controls autoPlay style={{ maxWidth: '100%', borderRadius: '8px' }} />
-          </div>
-        )}
-      </div>
-
-      {/* Section 4: Live Camera */}
-      <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px" }}>
-        <h2>4. Live-Kamera Überwachung</h2>
-        <div style={{ display: "flex", justifyContent: "center", gap: "20px", margin: "30px 0" }}>
-          <div style={{ border: "2px dashed #ccc", padding: "20px", borderRadius: "8px", width: "45%" }}>
-            <h3>Person A (Ziel)</h3>
-            <input type="file" accept="image/*" onChange={(e) => setLiveTargetImage(e.target.files[0])} />
-          </div>
-          <div style={{ border: "2px dashed #ccc", padding: "20px", borderRadius: "8px", width: "45%" }}>
-            <h3>Kamera URL / Index</h3>
-            <input 
-              type="text" 
-              value={cameraUrl} 
-              onChange={(e) => setCameraUrl(e.target.value)} 
-              placeholder="0 oder rtsp://..."
-              style={{ width: "90%", padding: "8px", marginTop: "10px" }}
-            />
-            <p style={{fontSize: "12px", color: "#666"}}>0 = Webcam, oder RTSP-Link</p>
-          </div>
-        </div>
-        
-        {!isStreaming ? (
-          <button onClick={startLiveStream} style={{ padding: "12px 24px", fontSize: "16px", cursor: "pointer", backgroundColor: "#d63384", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold" }}>
-            Live-Überwachung starten
+          <button onClick={handleMatch} disabled={matchLoading} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: matchLoading ? "#ccc" : "#000", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
+            {matchLoading ? "Berechne..." : "Vergleichen"}
           </button>
-        ) : (
-          <button onClick={stopLiveStream} style={{ padding: "12px 24px", fontSize: "16px", cursor: "pointer", backgroundColor: "#dc3545", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold" }}>
-            Stoppen
-          </button>
-        )}
+          {matchErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {matchErrorMsg}</div>}
+          {matchResult && (
+            <div style={{ marginTop: "20px", padding: "15px", backgroundColor: matchResult.match ? "#e6fffa" : "#fff5f5", border: `2px solid ${matchResult.match ? "#38b2ac" : "#fc8181"}`, borderRadius: "8px" }}>
+              <h2>{matchResult.match ? "✅ Match!" : "❌ Kein Match."}</h2>
+              <p style={{ fontSize: "16px" }}>Ähnlichkeit: <strong>{(matchResult.similarity_score * 100).toFixed(2)}%</strong></p>
+              <p style={{ fontSize: "12px", color: "#555" }}>Modell: {matchResult.model_used}</p>
+            </div>
+          )}
+        </div>
 
-        {liveErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {liveErrorMsg}</div>}
-
-        {isStreaming && (
-          <div style={{ marginTop: "30px" }}>
-            <h3>Live Feed</h3>
-            <img 
-              src={`http://localhost:8000/video_feed?url=${encodeURIComponent(cameraUrl)}&model_name=${selectedModel}`} 
-              alt="Live Stream" 
-              style={{ maxWidth: '100%', borderRadius: '8px', border: "2px solid #d63384" }} 
-            />
+        {/* Section 2: Find Face in Group */}
+        <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
+          <h2>2. Person im Gruppenbild finden</h2>
+          <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
+            <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
+              <h3>Person A (Ziel)</h3>
+              <input type="file" accept="image/*" onChange={(e) => setTargetImage(e.target.files[0])} style={{ width: "100%" }} />
+            </div>
+            <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
+              <h3>Gruppenbild</h3>
+              <input type="file" accept="image/*" onChange={(e) => setGroupImage(e.target.files[0])} style={{ width: "100%" }} />
+            </div>
           </div>
-        )}
-      </div>
+          <button onClick={handleFind} disabled={findLoading} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: findLoading ? "#ccc" : "#007bff", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
+            {findLoading ? "Suche läuft..." : "Suchen"}
+          </button>
+          {findErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {findErrorMsg}</div>}
+          {findResult && (
+            <div style={{ marginTop: "20px" }}>
+              <h3>Ergebnis</h3>
+              <p style={{fontSize: "16px", fontWeight: "bold"}}>{findResult.matches_found > 0 ? `✅ ${findResult.matches_found} Treffer!` : "❌ Keine Treffer."}</p>
+              <p style={{ fontSize: "12px", color: "#555" }}>Modell: {findResult.model_used}</p>
+              {imageWithBoxes && <img src={imageWithBoxes} alt="Group with detected faces" style={{ maxWidth: '100%', borderRadius: '8px', marginTop: '10px' }} />}
+            </div>
+          )}
+        </div>
 
+        {/* Section 3: Find Face in Video */}
+        <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
+          <h2>3. Person im Video finden</h2>
+          <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
+            <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
+              <h3>Person A (Ziel)</h3>
+              <input type="file" accept="image/*" onChange={(e) => setVideoTargetImage(e.target.files[0])} style={{ width: "100%" }} />
+            </div>
+            <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
+              <h3>Video</h3>
+              <input type="file" accept="video/*" onChange={(e) => setVideoFile(e.target.files[0])} style={{ width: "100%" }} />
+            </div>
+          </div>
+          <button onClick={handleVideoFind} disabled={videoLoading} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: videoLoading ? "#ccc" : "#28a745", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
+            {videoLoading ? "Video wird verarbeitet..." : "Im Video suchen"}
+          </button>
+          {videoErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {videoErrorMsg}</div>}
+          {videoResultUrl && (
+            <div style={{ marginTop: "20px" }}>
+              <h3>Ergebnis-Video</h3>
+              <video src={videoResultUrl} controls autoPlay style={{ maxWidth: '100%', borderRadius: '8px' }} />
+            </div>
+          )}
+        </div>
+
+        {/* Section 4: Live Camera */}
+        <div style={{ border: "1px solid #eee", padding: "20px", borderRadius: "8px", backgroundColor: "#fff", boxShadow: "0 2px 4px rgba(0,0,0,0.1)" }}>
+          <h2>4. Live-Kamera Überwachung</h2>
+          <div style={{ display: "flex", justifyContent: "center", gap: "10px", margin: "20px 0" }}>
+            <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
+              <h3>Person A (Ziel)</h3>
+              <input type="file" accept="image/*" onChange={(e) => setLiveTargetImage(e.target.files[0])} style={{ width: "100%" }} />
+            </div>
+            <div style={{ border: "2px dashed #ccc", padding: "10px", borderRadius: "8px", width: "48%" }}>
+              <h3>Kamera URL / Index</h3>
+              <input 
+                type="text" 
+                value={cameraUrl} 
+                onChange={(e) => setCameraUrl(e.target.value)} 
+                placeholder="0 oder rtsp://..."
+                style={{ width: "90%", padding: "8px", marginTop: "10px" }}
+              />
+              <p style={{fontSize: "10px", color: "#666"}}>0 = Webcam, oder RTSP-Link</p>
+            </div>
+          </div>
+          
+          {!isStreaming ? (
+            <button onClick={startLiveStream} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: "#d63384", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
+              Live-Überwachung starten
+            </button>
+          ) : (
+            <button onClick={stopLiveStream} style={{ padding: "10px 20px", fontSize: "16px", cursor: "pointer", backgroundColor: "#dc3545", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", width: "100%" }}>
+              Stoppen
+            </button>
+          )}
+
+          {liveErrorMsg && <div style={{ marginTop: "20px", color: "red", fontWeight: "bold" }}>⚠️ {liveErrorMsg}</div>}
+
+          {isStreaming && (
+            <div style={{ marginTop: "20px" }}>
+              <h3>Live Feed</h3>
+              <img 
+                src={`http://localhost:8000/video_feed?url=${encodeURIComponent(cameraUrl)}&model_name=${selectedModel}`} 
+                alt="Live Stream" 
+                style={{ maxWidth: '100%', borderRadius: '8px', border: "2px solid #d63384" }} 
+              />
+            </div>
+          )}
+        </div>
+
+      </div>
     </div>
   );
 }
