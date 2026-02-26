@@ -133,24 +133,33 @@ function App() {
       try {
         const statusRes = await fetch(`${API}/job_status/${job_id}`);
         const statusData = await statusRes.json();
-        setVideoProgress(statusData.progress || 0);
+
+        // Server-Fortschritt 0-100 → skaliert auf 30-99% in der UI
+        const scaled = Math.round(30 + (statusData.progress || 0) * 0.69);
+        setVideoProgress(Math.min(scaled, 99));
+
+        if (statusData.status === "processing") {
+          setVideoStatus(`⚙️ KI analysiert Video... ${statusData.progress || 0}%`);
+        } else if (statusData.status === "pending") {
+          setVideoStatus("⏳ Warte auf freien Prozessor...");
+        }
 
         if (statusData.status === "done") {
           clearInterval(pollingRef.current);
           pollingRef.current = null;
-          setVideoStatus("Fertig! Video wird geladen...");
+          setVideoStatus("✅ Fertig! Video wird geladen...");
+          setVideoProgress(100);
           const resultRes = await fetch(`${API}/job_result/${job_id}`);
           const blob = await resultRes.blob();
           setVideoResultUrl(URL.createObjectURL(blob));
           setVideoStatus("✅ Fertig!");
-          setVideoProgress(100);
           setVideoLoading(false);
           saveJob(null);
           fetchSavedResults();
         } else if (statusData.status === "error") {
           clearInterval(pollingRef.current);
           pollingRef.current = null;
-          setVideoErrorMsg(statusData.error || "Verarbeitungsfehler");
+          setVideoErrorMsg(`❌ Fehler: ${statusData.error || "Verarbeitungsfehler"}`);
           setVideoLoading(false);
           saveJob(null);
         }
@@ -160,7 +169,7 @@ function App() {
         setVideoErrorMsg("Verbindung zum Server verloren.");
         setVideoLoading(false);
       }
-    }, 1000);
+    }, 1500);
   };
 
   // States for Live Camera
@@ -313,25 +322,42 @@ function App() {
     setVideoErrorMsg("");
     setVideoResultUrl(null);
     setVideoProgress(0);
-    setVideoStatus("Hochladen...");
+    setVideoStatus("📤 Wird hochgeladen...");
 
     const formData = new FormData();
     formData.append("target_image", videoTargetImage);
     formData.append("video_file", videoFile);
 
     try {
-      // 1) Upload → sofort 200 mit job_id
-      const uploadRes = await fetch(`${API}/find_face_in_video`, {
-        method: "POST",
-        body: formData,
+      // XHR für Upload-Fortschritt
+      const job_id = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `${API}/find_face_in_video`);
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) {
+            const pct = Math.round((e.loaded / e.total) * 30); // Upload = 0-30%
+            setVideoProgress(pct);
+            setVideoStatus(`📤 Hochladen... ${pct}%`);
+          }
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            const data = JSON.parse(xhr.responseText);
+            if (data.job_id) resolve(data.job_id);
+            else reject(new Error(data.message || "Unbekannter Fehler"));
+          } else {
+            reject(new Error(`HTTP ${xhr.status}`));
+          }
+        };
+        xhr.onerror = () => reject(new Error("Netzwerkfehler beim Upload"));
+        xhr.send(formData);
       });
-      if (!uploadRes.ok) throw new Error("Upload fehlgeschlagen");
-      const { job_id } = await uploadRes.json();
 
       // Job-ID in localStorage speichern → überlebt Browser-Reload
       saveJob({ job_id });
 
-      setVideoStatus("Video wird verarbeitet...");
+      setVideoProgress(30);
+      setVideoStatus("⚙️ Verarbeitung läuft...");
       startPolling(job_id);
     } catch (error) {
       setVideoErrorMsg(error.message);
@@ -349,33 +375,58 @@ function App() {
     setDetectVideoErrorMsg("");
     setDetectVideoResultUrl(null);
     setDetectVideoProgress(0);
-    setDetectVideoStatus("Hochladen...");
+    setDetectVideoStatus("📤 Wird hochgeladen...");
 
     const formData = new FormData();
     formData.append("video_file", detectVideoFile);
     try {
-      const uploadRes = await fetch(`${API}/detect_faces_in_video`, { method: "POST", body: formData });
-      if (!uploadRes.ok) throw new Error("Upload fehlgeschlagen");
-      const { job_id } = await uploadRes.json();
+      const job_id = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `${API}/detect_faces_in_video`);
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) {
+            const pct = Math.round((e.loaded / e.total) * 30);
+            setDetectVideoProgress(pct);
+            setDetectVideoStatus(`📤 Hochladen... ${pct}%`);
+          }
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            const data = JSON.parse(xhr.responseText);
+            if (data.job_id) resolve(data.job_id);
+            else reject(new Error(data.message || "Fehler"));
+          } else {
+            reject(new Error(`HTTP ${xhr.status}`));
+          }
+        };
+        xhr.onerror = () => reject(new Error("Netzwerkfehler"));
+        xhr.send(formData);
+      });
 
-      setDetectVideoStatus("Video wird verarbeitet...");
+      setDetectVideoProgress(30);
+      setDetectVideoStatus("⚙️ Verarbeitung läuft...");
+
       if (detectVideoPollingRef.current) clearInterval(detectVideoPollingRef.current);
       detectVideoPollingRef.current = setInterval(async () => {
         try {
           const s = await fetch(`${API}/job_status/${job_id}`).then(r => r.json());
-          setDetectVideoProgress(s.progress || 0);
+          const scaled = Math.round(30 + (s.progress || 0) * 0.69);
+          setDetectVideoProgress(Math.min(scaled, 99));
+          if (s.status === "processing") {
+            setDetectVideoStatus(`⚙️ KI analysiert Video... ${s.progress || 0}%`);
+          }
           if (s.status === "done") {
             clearInterval(detectVideoPollingRef.current);
-            setDetectVideoStatus("Fertig! Video wird geladen...");
+            setDetectVideoStatus("✅ Fertig! Video wird geladen...");
+            setDetectVideoProgress(100);
             const blob = await fetch(`${API}/job_result/${job_id}`).then(r => r.blob());
             setDetectVideoResultUrl(URL.createObjectURL(blob));
             setDetectVideoStatus("✅ Fertig!");
-            setDetectVideoProgress(100);
             setDetectVideoLoading(false);
             fetchSavedResults();
           } else if (s.status === "error") {
             clearInterval(detectVideoPollingRef.current);
-            setDetectVideoErrorMsg(s.error || "Verarbeitungsfehler");
+            setDetectVideoErrorMsg(`❌ ${s.error || "Verarbeitungsfehler"}`);
             setDetectVideoLoading(false);
           }
         } catch {
@@ -383,7 +434,7 @@ function App() {
           setDetectVideoErrorMsg("Verbindung verloren.");
           setDetectVideoLoading(false);
         }
-      }, 1000);
+      }, 1500);
     } catch (error) {
       setDetectVideoErrorMsg(error.message);
       setDetectVideoLoading(false);
