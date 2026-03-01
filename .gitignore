@@ -56,7 +56,8 @@ frontend/.env.test.local
 frontend/.env.production.local
 
 # Ergebnis-Dateien (verarbeitete Bilder & Videos) – gesamten Ordner ignorieren
-backend/results/
+backend/results/*
+!backend/results/.gitkeep
 
 # Temporäre Job-Dateien
 *.tmp
