@@ -14,19 +14,78 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+*.egg
+*.whl
 
 # IDE configuration
 .idea/
 .vscode/
+*.suo
+*.user
+*.swp
+*.swo
+*~
 
 # Node.js dependencies
 node_modules/
+frontend/node_modules/
+
+# React Build-Ausgabe
+frontend/build/
 
 # Log files
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+*.log
+logs/
 
 # OS-generated files
 .DS_Store
 Thumbs.db
+desktop.ini
+
+# Umgebungsvariablen
+.env
+.env.*
+!.env.example
+frontend/.env
+frontend/.env.local
+frontend/.env.development.local
+frontend/.env.test.local
+frontend/.env.production.local
+
+# Ergebnis-Dateien (verarbeitete Bilder & Videos)
+backend/results/*.jpg
+backend/results/*.jpeg
+backend/results/*.png
+backend/results/*.mp4
+backend/results/*.avi
+backend/results/results_meta.json
+
+# Temporäre Job-Dateien
+*.tmp
+*.temp
+tmp/
+temp/
+
+# ONNX / ML-Modelle (werden automatisch heruntergeladen)
+*.onnx
+*.bin
+*.pt
+*.pth
+*.h5
+*.pkl
+*.model
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Coverage / Tests
+.coverage
+htmlcov/
+.pytest_cache/
+.tox/
+
+# mypy
+.mypy_cache/

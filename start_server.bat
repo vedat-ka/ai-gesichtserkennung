@@ -20,11 +20,6 @@ for %%P in (python3.exe python.exe) do (
     )
 )
 if not defined PYTHON_EXE (
-    if exist "C:\Users\mail\AppData\Local\Python\pythoncore-3.14-64\python.exe" (
-        set PYTHON_EXE=C:\Users\mail\AppData\Local\Python\pythoncore-3.14-64\python.exe
-    )
-)
-if not defined PYTHON_EXE (
     echo FEHLER: Python wurde nicht gefunden!
     pause
     exit /b 1

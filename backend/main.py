@@ -19,7 +19,25 @@ import time
 import subprocess
 import onnxruntime as ort
 
-FFMPEG_PATH = r"C:\Users\mail\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.0.1-full_build\bin\ffmpeg.exe"
+# FFmpeg-Pfad: erst PATH durchsuchen, dann gängige Installationsorte prüfen
+def _find_ffmpeg() -> str:
+    import shutil
+    # 1. Im System-PATH
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    # 2. WinGet-Standardpfade (versionsneutral)
+    winget_base = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Packages")
+    if os.path.isdir(winget_base):
+        for entry in os.listdir(winget_base):
+            if "FFmpeg" in entry or "ffmpeg" in entry:
+                for root, dirs, files in os.walk(os.path.join(winget_base, entry)):
+                    if "ffmpeg.exe" in files:
+                        return os.path.join(root, "ffmpeg.exe")
+    # 3. Fallback: "ffmpeg" aufrufen (muss im PATH sein)
+    return "ffmpeg"
+
+FFMPEG_PATH = _find_ffmpeg()
 
 # --- Ergebnisse dauerhaft speichern ---
 RESULTS_DIR = os.path.join(os.path.dirname(__file__), "results")
