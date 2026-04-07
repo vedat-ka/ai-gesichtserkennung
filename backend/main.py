@@ -19,21 +19,27 @@ import time
 import subprocess
 import onnxruntime as ort
 
-# FFmpeg-Pfad: erst PATH durchsuchen, dann gängige Installationsorte prüfen
+# FFmpeg-Pfad: zuerst Env-Override, dann PATH, unter Windows zusaetzlich WinGet-Pfade
 def _find_ffmpeg() -> str:
-    import shutil
+    configured = os.environ.get("FFMPEG_PATH")
+    if configured:
+        return configured
+
     # 1. Im System-PATH
     found = shutil.which("ffmpeg")
     if found:
         return found
-    # 2. WinGet-Standardpfade (versionsneutral)
-    winget_base = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Packages")
-    if os.path.isdir(winget_base):
-        for entry in os.listdir(winget_base):
-            if "FFmpeg" in entry or "ffmpeg" in entry:
-                for root, dirs, files in os.walk(os.path.join(winget_base, entry)):
-                    if "ffmpeg.exe" in files:
-                        return os.path.join(root, "ffmpeg.exe")
+
+    # 2. Nur unter Windows gaengige WinGet-Installationsorte pruefen
+    if os.name == "nt":
+        winget_base = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Packages")
+        if os.path.isdir(winget_base):
+            for entry in os.listdir(winget_base):
+                if "FFmpeg" in entry or "ffmpeg" in entry:
+                    for root, dirs, files in os.walk(os.path.join(winget_base, entry)):
+                        if "ffmpeg.exe" in files:
+                            return os.path.join(root, "ffmpeg.exe")
+
     # 3. Fallback: "ffmpeg" aufrufen (muss im PATH sein)
     return "ffmpeg"
 
