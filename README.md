@@ -153,6 +153,7 @@ onnxruntime; platform_system != "Windows"
 | Methode | Endpunkt | Beschreibung |
 |---|---|---|
 | `GET` | `/gpu_info` | Aktiver Provider & verfügbare Anbieter |
+| `POST` | `/shutdown` | Alle Kamera-/Video-Prozesse und Server sauber beenden (schließt Konsole automatisch) |
 | `POST` | `/match_faces` | Zwei Bilder vergleichen |
 | `POST` | `/find_face_in_group` | Person in Gruppenbilder suchen |
 | `POST` | `/find_face_in_video` | Person in Video suchen (async Job) |

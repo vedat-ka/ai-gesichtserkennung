@@ -63,12 +63,26 @@ if not exist "%VENV_ACTIVATE%" (
 call "%VENV_ACTIVATE%"
 echo [venv] Aktiviert.
 
-:: ── Alten Prozess auf Port 8000 beenden (vor pip, damit keine DLLs gesperrt sind) ──
+:: ── Alten Prozess auf Port 8000 beenden (sprachunabhaengig, vor pip) ───────────
 echo.
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8000" ^| findstr "LISTENING" 2^>nul') do (
-    echo [Port] Beende alten Prozess auf Port 8000 ^(PID: %%a^)
-    taskkill /PID %%a /F >nul 2>&1
+set "PORT_KILLED=0"
+for /f "delims=" %%a in ('powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique" 2^>nul') do (
+    if not "%%a"=="0" (
+        echo [Port] Beende alten Prozess auf Port 8000 ^(PID: %%a^)
+        taskkill /PID %%a /F /T >nul 2>&1
+        set "PORT_KILLED=1"
+    )
 )
+if "!PORT_KILLED!"=="0" (
+    for /f "tokens=5" %%a in ('netstat -ano ^| findstr /L /C:":8000 " ^| findstr /L /C:"0.0.0.0:0" /C:"[::]:0" 2^>nul') do (
+        if not "%%a"=="0" (
+            echo [Port] Beende alten Prozess auf Port 8000 ^(PID: %%a^)
+            taskkill /PID %%a /F /T >nul 2>&1
+            set "PORT_KILLED=1"
+        )
+    )
+)
+if "!PORT_KILLED!"=="1" timeout /t 1 /nobreak >nul
 
 :: ── requirements.txt installieren ────────────────────────────────────────────
 echo.
@@ -149,11 +163,15 @@ start "" /b powershell -NoProfile -Command "for ($i=0; $i -lt 60; $i++) { try { 
 
 cd /d "%BACKEND_DIR%"
 "%VENV_PYTHON%" main.py
+set "SERVER_EXIT=%ERRORLEVEL%"
 
-echo.
-echo Server beendet.
-pause
-exit /b 0
+if not "%SERVER_EXIT%"=="0" (
+    echo.
+    echo Server wurde mit Fehlercode %SERVER_EXIT% beendet.
+    pause
+    exit /b %SERVER_EXIT%
+)
+exit
 
 :check_python
 set "CANDIDATE=%~1"

@@ -528,6 +528,31 @@ os.makedirs(PROGRESS_DIR, exist_ok=True)
 # In-Memory Job-Status (ergänzt durch progress-Dateien für Prozess-Jobs)
 jobs: dict = {}
 jobs_lock = threading.Lock()
+_active_video_procs: list = []
+_video_procs_lock = threading.Lock()
+
+def _register_video_proc(proc: multiprocessing.Process):
+    with _video_procs_lock:
+        _active_video_procs[:] = [p for p in _active_video_procs if p.is_alive()]
+        _active_video_procs.append(proc)
+
+def _terminate_all_video_procs():
+    with _video_procs_lock:
+        procs = list(_active_video_procs)
+        _active_video_procs.clear()
+    for p in procs:
+        try:
+            if p.is_alive():
+                p.terminate()
+        except Exception:
+            pass
+    for p in procs:
+        try:
+            p.join(timeout=1.5)
+            if p.is_alive():
+                p.kill()
+        except Exception:
+            pass
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
@@ -585,6 +610,23 @@ async def gpu_info():
         "available_providers": _AVAILABLE_PROVIDERS,
         "gpu_acceleration": ACTIVE_PROVIDER != "CPUExecutionProvider",
     })
+
+@app.post("/shutdown")
+async def shutdown_server():
+    """Beendet alle laufenden Kamera-/Video-Prozesse und fährt den Server sauber herunter."""
+    print("[Server] Shutdown über Browser angefordert – beende alle Prozesse...")
+    _stop_active_live_session()
+    _terminate_all_video_procs()
+
+    def _exit_now():
+        try:
+            thread_executor.shutdown(wait=False)
+        except Exception:
+            pass
+        os._exit(0)
+
+    threading.Timer(0.3, _exit_now).start()
+    return JSONResponse({"status": "shutting_down"})
 
 @app.get("/results")
 async def list_results():
@@ -698,6 +740,7 @@ async def find_face_in_video(target_image: UploadFile = File(...), video_file: U
             daemon=True,
         )
         proc.start()
+        _register_video_proc(proc)
 
         return JSONResponse({"job_id": job_id, "status": "pending"})
     except Exception as e:
@@ -724,6 +767,7 @@ async def detect_faces_in_video(video_file: UploadFile = File(...)):
             daemon=True,
         )
         proc.start()
+        _register_video_proc(proc)
 
         return JSONResponse({"job_id": job_id, "status": "pending"})
     except Exception as e:

@@ -16,6 +16,7 @@ function App() {
   // Global Settings
   const [selectedModel, setSelectedModel] = useState("buffalo_l");
   const [gpuInfo, setGpuInfo] = useState(null);
+  const [serverStatus, setServerStatus] = useState("running"); // "running" | "stopping" | "stopped"
 
   // --- Ergebnis-Galerie ---
   const [savedResults, setSavedResults] = useState([]);
@@ -658,6 +659,38 @@ function App() {
     fetch(`${API}/stop_live_stream`, { method: "POST" }).catch(() => {});
   };
 
+  const handleShutdownServer = async () => {
+    if (serverStatus !== "running") return;
+    setServerStatus("stopping");
+
+    // Lokale Webcam & laufende Polling-Intervalle sofort stoppen
+    stopBrowserCamera();
+    setIsStreaming(false);
+    if (pollingRef.current) {
+      clearInterval(pollingRef.current);
+      pollingRef.current = null;
+    }
+    if (detectVideoPollingRef.current) {
+      clearInterval(detectVideoPollingRef.current);
+      detectVideoPollingRef.current = null;
+    }
+    if (detectImagePollingRef.current) {
+      clearInterval(detectImagePollingRef.current);
+      detectImagePollingRef.current = null;
+    }
+    setVideoLoading(false);
+    setDetectVideoLoading(false);
+    setDetectImageLoading(false);
+
+    try {
+      await fetch(`${API}/shutdown`, { method: "POST" });
+    } catch {
+      // Server hat sich ggf. bereits während der Antwort beendet
+    }
+    setServerStatus("stopped");
+    setGpuInfo(null);
+  };
+
   const drawBoxesOnImage = (matches) => {
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -689,20 +722,54 @@ function App() {
     <div style={{ maxWidth: "1400px", margin: "0 auto", padding: "20px", fontFamily: "sans-serif", textAlign: "center" }}>
       <h1>Gesichtserkennung AI</h1>
 
-      {/* GPU-Status Badge */}
-      {gpuInfo && (
+      {/* Status-Leiste: GPU-Badge + Server-Beenden-Button */}
+      <div style={{
+        display: "flex", justifyContent: "center", alignItems: "center",
+        flexWrap: "wrap", gap: "10px", marginBottom: "16px"
+      }}>
+        {gpuInfo && serverStatus === "running" && (
+          <div style={{
+            display: "inline-flex", alignItems: "center", gap: "8px",
+            padding: "6px 16px", borderRadius: "20px",
+            backgroundColor: gpuInfo.gpu_acceleration ? "#e8f5e9" : "#fff3e0",
+            border: `1px solid ${gpuInfo.gpu_acceleration ? "#4caf50" : "#ff9800"}`,
+            fontSize: "13px", fontWeight: "bold",
+            color: gpuInfo.gpu_acceleration ? "#2e7d32" : "#e65100"
+          }}>
+            <span>{gpuInfo.gpu_acceleration ? "⚡ GPU aktiv" : "🖥️ CPU Modus"}</span>
+            <span style={{ fontWeight: "normal", color: "#555" }}>
+              {gpuInfo.active_provider}
+            </span>
+          </div>
+        )}
+
+        <button
+          onClick={handleShutdownServer}
+          disabled={serverStatus !== "running"}
+          style={{
+            display: "inline-flex", alignItems: "center", gap: "6px",
+            padding: "6px 16px", borderRadius: "20px",
+            border: "none", fontSize: "13px", fontWeight: "bold",
+            cursor: serverStatus === "running" ? "pointer" : "default",
+            backgroundColor: serverStatus === "running" ? "#dc3545" : "#6c757d",
+            color: "white",
+            boxShadow: serverStatus === "running" ? "0 1px 3px rgba(0,0,0,0.18)" : "none"
+          }}
+          title="Beendet Backend, laufende Video-/Kamera-Prozesse und schließt die Konsole automatisch"
+        >
+          {serverStatus === "running" && "⏻ Server beenden"}
+          {serverStatus === "stopping" && "⏳ Wird beendet..."}
+          {serverStatus === "stopped" && "✅ Server beendet"}
+        </button>
+      </div>
+
+      {serverStatus === "stopped" && (
         <div style={{
-          display: "inline-flex", alignItems: "center", gap: "8px",
-          padding: "6px 16px", borderRadius: "20px", marginBottom: "16px",
-          backgroundColor: gpuInfo.gpu_acceleration ? "#e8f5e9" : "#fff3e0",
-          border: `1px solid ${gpuInfo.gpu_acceleration ? "#4caf50" : "#ff9800"}`,
-          fontSize: "13px", fontWeight: "bold",
-          color: gpuInfo.gpu_acceleration ? "#2e7d32" : "#e65100"
+          maxWidth: "700px", margin: "0 auto 20px auto", padding: "12px 18px",
+          borderRadius: "8px", backgroundColor: "#e8f5e9", border: "1px solid #4caf50",
+          color: "#1b5e20", fontSize: "14px", fontWeight: "bold"
         }}>
-          <span>{gpuInfo.gpu_acceleration ? "⚡ GPU aktiv" : "🖥️ CPU Modus"}</span>
-          <span style={{ fontWeight: "normal", color: "#555" }}>
-            {gpuInfo.active_provider}
-          </span>
+          ✅ Server und alle Prozesse wurden beendet – das Konsolenfenster schließt sich automatisch. Du kannst diesen Browser-Tab jetzt schließen.
         </div>
       )}
 
