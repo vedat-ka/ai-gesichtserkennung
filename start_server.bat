@@ -13,18 +13,37 @@ set VENV_PYTHON=%VENV_DIR%\Scripts\python.exe
 set VENV_ACTIVATE=%VENV_DIR%\Scripts\activate.bat
 
 :: ── Python suchen ────────────────────────────────────────────────────────────
-set PYTHON_EXE=
-for %%P in (python3.exe python.exe) do (
-    if not defined PYTHON_EXE (
-        where %%P >nul 2>&1 && set PYTHON_EXE=%%P
+set "PYTHON_EXE="
+set "PYTHON_VER="
+
+for /f "delims=" %%P in ('where python.exe 2^>nul') do (
+    if not defined PYTHON_EXE call :check_python "%%P"
+)
+
+if not defined PYTHON_EXE (
+    for %%V in (311 310 312 313) do (
+        if not defined PYTHON_EXE if exist "%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe" (
+            call :check_python "%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe"
+        )
+        if not defined PYTHON_EXE if exist "C:\Python%%V\python.exe" (
+            call :check_python "C:\Python%%V\python.exe"
+        )
     )
 )
+
 if not defined PYTHON_EXE (
-    echo FEHLER: Python wurde nicht gefunden!
+    for /f "delims=" %%P in ('where python3.exe 2^>nul') do (
+        if not defined PYTHON_EXE call :check_python "%%P"
+    )
+)
+
+if not defined PYTHON_EXE (
+    echo FEHLER: Kein funktionsfaehiges Python gefunden.
+    echo Bitte Python 3.10 - 3.13 von https://www.python.org/downloads/ installieren.
     pause
     exit /b 1
 )
-echo [Python] Verwende: %PYTHON_EXE%
+echo [Python] Verwende: %PYTHON_EXE% ^(%PYTHON_VER%^)
 
 :: ── .venv erstellen (einmalig) ───────────────────────────────────────────────
 if not exist "%VENV_ACTIVATE%" (
@@ -44,24 +63,35 @@ if not exist "%VENV_ACTIVATE%" (
 call "%VENV_ACTIVATE%"
 echo [venv] Aktiviert.
 
-:: ── requirements.txt installieren ────────────────────────────────────────────
-echo.
-echo [pip] Installiere / aktualisiere Pakete aus requirements.txt ...
-"%VENV_PYTHON%" -m pip install -r "%BACKEND_DIR%\requirements.txt" --quiet --no-warn-script-location
-if errorlevel 1 (
-    echo.
-    echo FEHLER: pip install fehlgeschlagen! Ausgabe:
-    "%VENV_PYTHON%" -m pip install -r "%BACKEND_DIR%\requirements.txt"
-    pause
-    exit /b 1
-)
-echo [pip] Pakete aktuell!
-
-:: ── Alten Prozess auf Port 8000 beenden ──────────────────────────────────────
+:: ── Alten Prozess auf Port 8000 beenden (vor pip, damit keine DLLs gesperrt sind) ──
 echo.
 for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8000" ^| findstr "LISTENING" 2^>nul') do (
     echo [Port] Beende alten Prozess auf Port 8000 ^(PID: %%a^)
     taskkill /PID %%a /F >nul 2>&1
+)
+
+:: ── requirements.txt installieren ────────────────────────────────────────────
+echo.
+"%VENV_PYTHON%" -c "import fastapi, uvicorn, multipart, cv2, numpy, insightface, onnxruntime as ort; assert 'DmlExecutionProvider' in ort.get_available_providers()" >nul 2>&1
+if errorlevel 1 (
+    echo [pip] Installiere / aktualisiere Pakete aus requirements.txt ...
+    "%VENV_PYTHON%" -m pip install -r "%BACKEND_DIR%\requirements.txt" --quiet --no-warn-script-location
+    if errorlevel 1 (
+        echo.
+        echo FEHLER: pip install fehlgeschlagen! Ausgabe:
+        "%VENV_PYTHON%" -m pip install -r "%BACKEND_DIR%\requirements.txt"
+        pause
+        exit /b 1
+    )
+    "%VENV_PYTHON%" -c "import onnxruntime as ort; assert 'DmlExecutionProvider' in ort.get_available_providers()" >nul 2>&1
+    if errorlevel 1 (
+        echo [pip] Aktiviere DirectML GPU-Support ^(onnxruntime-directml^)...
+        "%VENV_PYTHON%" -m pip uninstall -y onnxruntime >nul 2>&1
+        "%VENV_PYTHON%" -m pip install --force-reinstall --no-deps onnxruntime-directml --quiet --no-warn-script-location
+    )
+    echo [pip] Pakete aktuell!
+) else (
+    echo [pip] Pakete ^& GPU-Support ^(DirectML^) bereits bereit!
 )
 
 :: ── React Frontend bauen (nur wenn noetig) ───────────────────────────────────
@@ -83,7 +113,7 @@ if "!NEEDS_INSTALL!"=="1" (
     cd /d "%FRONTEND_DIR%"
     set CI=false
     set BROWSER=none
-    npm install --silent
+    call npm install --silent
     if errorlevel 1 (
         echo FEHLER: npm install fehlgeschlagen!
         pause
@@ -97,7 +127,7 @@ if "!NEEDS_BUILD!"=="1" (
     cd /d "%FRONTEND_DIR%"
     set CI=false
     set BROWSER=none
-    npm run build
+    call npm run build
     if errorlevel 1 (
         echo FEHLER: npm run build fehlgeschlagen!
         pause
@@ -115,7 +145,7 @@ echo       Browser aufrufen: http://localhost:8000
 echo       Stoppen: STRG+C
 echo.
 
-start "" cmd /c "timeout /t 5 /nobreak >nul && start http://localhost:8000"
+start "" /b powershell -NoProfile -Command "for ($i=0; $i -lt 60; $i++) { try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', 8000); $c.Close(); Start-Process 'http://localhost:8000'; break } catch { Start-Sleep -Milliseconds 500 } }"
 
 cd /d "%BACKEND_DIR%"
 "%VENV_PYTHON%" main.py
@@ -123,3 +153,11 @@ cd /d "%BACKEND_DIR%"
 echo.
 echo Server beendet.
 pause
+exit /b 0
+
+:check_python
+set "CANDIDATE=%~1"
+"%CANDIDATE%" -c "import sys, venv" >nul 2>&1 || exit /b 1
+set "PYTHON_EXE=%CANDIDATE%"
+for /f "delims=" %%V in ('"%CANDIDATE%" --version 2^>^&1') do set "PYTHON_VER=%%V"
+exit /b 0

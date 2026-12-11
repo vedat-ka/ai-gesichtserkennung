@@ -176,7 +176,13 @@ function App() {
   const [liveTargetImage, setLiveTargetImage] = useState(null);
   const [cameraUrl, setCameraUrl] = useState("0"); // Default: Webcam 0
   const [isStreaming, setIsStreaming] = useState(false);
+  const [liveMode, setLiveMode] = useState("browser"); // "browser" (getUserMedia + Canvas) | "mjpeg" (RTSP/Fallback)
+  const [liveInferenceMs, setLiveInferenceMs] = useState(null);
+  const [streamKey, setStreamKey] = useState(0);
   const [liveErrorMsg, setLiveErrorMsg] = useState("");
+  const liveVideoRef = useRef(null);
+  const liveOverlayRef = useRef(null);
+  const liveStreamRef = useRef(null);
 
   // States for Detect Faces in Video (Area 5)
   const [detectVideoFile, setDetectVideoFile] = useState(null);
@@ -484,17 +490,120 @@ function App() {
     }
   };
 
+  const stopBrowserCamera = () => {
+    if (liveStreamRef.current) {
+      liveStreamRef.current.getTracks().forEach((t) => t.stop());
+      liveStreamRef.current = null;
+    }
+    if (liveVideoRef.current) {
+      liveVideoRef.current.srcObject = null;
+    }
+    if (liveOverlayRef.current) {
+      const ctx = liveOverlayRef.current.getContext("2d");
+      if (ctx) ctx.clearRect(0, 0, liveOverlayRef.current.width, liveOverlayRef.current.height);
+    }
+    setLiveInferenceMs(null);
+  };
+
+  useEffect(() => {
+    if (!isStreaming || liveMode !== "browser") return;
+    let cancelled = false;
+    const videoEl = liveVideoRef.current;
+    const stream = liveStreamRef.current;
+    if (!videoEl || !stream) return;
+
+    videoEl.srcObject = stream;
+    videoEl.play().catch(() => {});
+
+    const captureCanvas = document.createElement("canvas");
+    const captureCtx = captureCanvas.getContext("2d");
+
+    const drawOverlay = (matches, srcW, srcH) => {
+      const overlay = liveOverlayRef.current;
+      if (!overlay) return;
+      if (overlay.width !== srcW || overlay.height !== srcH) {
+        overlay.width = srcW;
+        overlay.height = srcH;
+      }
+      const ctx = overlay.getContext("2d");
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      if (!matches || matches.length === 0) return;
+      ctx.strokeStyle = "#00FF00";
+      ctx.fillStyle = "#00FF00";
+      ctx.lineWidth = Math.max(2, Math.round(srcW / 240));
+      ctx.font = `bold ${Math.max(14, Math.round(srcW / 32))}px Arial`;
+      matches.forEach((m) => {
+        const [x1, y1, x2, y2] = m.bbox;
+        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        const label = `MATCH ${(m.similarity_score * 100).toFixed(0)}%`;
+        const textY = y1 > 22 ? y1 - 6 : y2 + 20;
+        ctx.fillText(label, x1, textY);
+      });
+    };
+
+    const runLoop = async () => {
+      while (!cancelled) {
+        if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+          const maxW = 640;
+          const scale = videoEl.videoWidth > maxW ? maxW / videoEl.videoWidth : 1;
+          const cw = Math.round(videoEl.videoWidth * scale);
+          const ch = Math.round(videoEl.videoHeight * scale);
+          if (captureCanvas.width !== cw || captureCanvas.height !== ch) {
+            captureCanvas.width = cw;
+            captureCanvas.height = ch;
+          }
+          captureCtx.drawImage(videoEl, 0, 0, cw, ch);
+
+          const blob = await new Promise((resolve) =>
+            captureCanvas.toBlob(resolve, "image/jpeg", 0.72)
+          );
+          if (cancelled) break;
+          if (blob) {
+            try {
+              const fd = new FormData();
+              fd.append("frame", blob, "frame.jpg");
+              const res = await fetch(`${API}/analyze_live_frame`, { method: "POST", body: fd });
+              if (!cancelled && res.ok) {
+                const data = await res.json();
+                if (data.status === "success") {
+                  drawOverlay(data.matches, data.width || cw, data.height || ch);
+                  if (typeof data.inference_ms === "number") {
+                    setLiveInferenceMs(data.inference_ms);
+                  }
+                }
+              }
+            } catch {
+              // Kurzzeitig ignorieren und weiterversuchen
+            }
+          }
+        }
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    };
+
+    runLoop();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isStreaming, liveMode]);
+
+  useEffect(() => {
+    return () => stopBrowserCamera();
+  }, []);
+
   const startLiveStream = async () => {
     if (!liveTargetImage) {
       setLiveErrorMsg("Bitte lade zuerst ein Zielbild hoch!");
       return;
     }
     setLiveErrorMsg("");
-    
+    stopBrowserCamera();
+
     const formData = new FormData();
     formData.append("target_image", liveTargetImage);
     formData.append("model_name", selectedModel);
-    
+
     try {
       const response = await fetch(`${API}/set_live_target`, { method: "POST", body: formData });
       const data = await response.json();
@@ -502,6 +611,41 @@ function App() {
         setLiveErrorMsg(data.message);
         return;
       }
+
+      const trimmedUrl = cameraUrl.trim();
+      const isLocalIndex = trimmedUrl === "" || /^\d+$/.test(trimmedUrl);
+
+      if (isLocalIndex && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
+          let videoConstraints = {
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            frameRate: { ideal: 30 },
+          };
+          const camIdx = trimmedUrl === "" ? 0 : parseInt(trimmedUrl, 10);
+          if (camIdx > 0 && navigator.mediaDevices.enumerateDevices) {
+            const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+              (d) => d.kind === "videoinput"
+            );
+            if (devices[camIdx] && devices[camIdx].deviceId) {
+              videoConstraints.deviceId = { exact: devices[camIdx].deviceId };
+            }
+          }
+          const mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraints,
+            audio: false,
+          });
+          liveStreamRef.current = mediaStream;
+          setLiveMode("browser");
+          setIsStreaming(true);
+          return;
+        } catch {
+          // Fallback auf Server-MJPEG-Stream falls Browser-Webcam nicht erlaubt/verfügbar
+        }
+      }
+
+      setLiveMode("mjpeg");
+      setStreamKey(Date.now());
       setIsStreaming(true);
     } catch (error) {
       setLiveErrorMsg("Fehler beim Setzen des Zielbildes.");
@@ -509,7 +653,9 @@ function App() {
   };
 
   const stopLiveStream = () => {
+    stopBrowserCamera();
     setIsStreaming(false);
+    fetch(`${API}/stop_live_stream`, { method: "POST" }).catch(() => {});
   };
 
   const drawBoxesOnImage = (matches) => {
@@ -835,12 +981,35 @@ function App() {
 
           {isStreaming && (
             <div style={{ marginTop: "20px" }}>
-              <h3>Live Feed</h3>
-              <img 
-              src={`${API}/video_feed?url=${encodeURIComponent(cameraUrl)}&model_name=${selectedModel}`}
-                alt="Live Stream"
-                style={{ maxWidth: '100%', borderRadius: '8px', border: "2px solid #d63384" }} 
-              />
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                <h3 style={{ margin: 0 }}>Live Feed</h3>
+                <span style={{ fontSize: "12px", color: "#555", backgroundColor: "#f1f3f5", padding: "3px 10px", borderRadius: "12px" }}>
+                  {liveMode === "browser"
+                    ? `⚡ Direkt-Webcam${liveInferenceMs !== null ? ` • KI: ${liveInferenceMs} ms` : ""}`
+                    : "📡 Server-Stream (MJPEG)"}
+                </span>
+              </div>
+              {liveMode === "browser" ? (
+                <div style={{ position: "relative", display: "inline-block", maxWidth: "100%" }}>
+                  <video
+                    ref={liveVideoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    style={{ display: "block", maxWidth: "100%", borderRadius: "8px", border: "2px solid #d63384" }}
+                  />
+                  <canvas
+                    ref={liveOverlayRef}
+                    style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", pointerEvents: "none", borderRadius: "8px" }}
+                  />
+                </div>
+              ) : (
+                <img
+                  src={`${API}/video_feed?url=${encodeURIComponent(cameraUrl)}&model_name=${selectedModel}&t=${streamKey}`}
+                  alt="Live Stream"
+                  style={{ maxWidth: '100%', borderRadius: '8px', border: "2px solid #d63384" }}
+                />
+              )}
             </div>
           )}
         </div>

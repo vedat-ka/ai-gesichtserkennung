@@ -13,13 +13,15 @@ Unterstützt **Intel Arc**, **AMD** und **NVIDIA GPUs** über DirectML, sowie CP
 | 1 | **Gesichter vergleichen** | Zwei Bilder hochladen → Ähnlichkeitswert in % |
 | 2 | **Person im Gruppenbild finden** | Zielperson in einem Gruppenfoto lokalisieren (Bounding Boxes) |
 | 3 | **Person im Video finden** | Zielperson frame-by-frame im Video markieren, mit Fortschrittsanzeige |
-| 4 | **Live-Kamera Überwachung** | Echtzeit-Erkennung per Webcam oder RTSP-Stream |
+| 4 | **Live-Kamera Überwachung** | Echtzeit-Erkennung per Direkt-Webcam (`getUserMedia` + Canvas-Overlay) oder RTSP-Stream |
 | 5 | **Alle Gesichter im Video erkennen** | Jedes Gesicht im Video mit rotem Rahmen markieren |
 | 6 | **Alle Gesichter im Bild erkennen** | Alle Gesichter in einem Foto mit Bounding Boxes anzeigen |
 
 ### Weitere Eigenschaften
-- ⚡ **GPU-Beschleunigung** via `onnxruntime-directml` (Intel Arc / AMD / NVIDIA über DirectX 12)
-- 🖥️ **CPU-Fallback** automatisch wenn kein kompatibler GPU vorhanden
+- ⚡ **GPU-Beschleunigung** via `onnxruntime-directml` (Intel Arc / AMD / NVIDIA über DirectX 12) + Hardware-Video-Encoding (`h264_qsv` mit `libx264`-Fallback)
+- 🚀 **Modell-Caching & Warmup** – KI-Modell wird einmal beim Serverstart im Hintergrund geladen und für alle Anfragen wiederverwendet
+- 🎥 **Latenzarme Live-Kamera** – lokale Webcams laufen direkt im Browser mit nativen 30–60 FPS; nur Erkennungs-Koordinaten (JSON) werden über ein `<canvas>`-Overlay gezeichnet (RTSP-Streams laufen über entkoppeltes MJPEG)
+- 🖥️ **CPU-Fallback** automatisch wenn keine kompatible GPU vorhanden
 - 📂 **Ergebnis-Galerie** – alle verarbeiteten Bilder & Videos dauerhaft gespeichert, per Dropdown abrufbar
 - 🔄 **Browser-Reload-sicher** – laufende Video-Jobs überleben einen Seiten-Reload
 - 📤 **Echter Upload-Fortschritt** – Ladebalken auch während des Hochladens
@@ -36,7 +38,7 @@ Unterstützt **Intel Arc**, **AMD** und **NVIDIA GPUs** über DirectML, sowie CP
 | **Node.js** | 18 oder neuer (für den Frontend-Build) |
 | **RAM** | Mindestens 8 GB (16 GB empfohlen bei Videoverarbeitung) |
 | **GPU** | Optional – Intel Arc, AMD oder NVIDIA (DirectX 12 fähig) |
-| **FFmpeg** | Für H.264-Videokonvertierung (Pfad in `backend/main.py` anpassen) |
+| **FFmpeg** | Für H.264-Videokonvertierung (wird automatisch über `PATH` oder WinGet erkannt) |
 
 ---
 
@@ -58,14 +60,13 @@ start_server.bat
 ```
 
 Das Skript erledigt beim **ersten Start** automatisch:
-1. Python suchen (PATH, bekannte Pfade)
-2. `.venv` virtuelle Umgebung erstellen
-3. `.venv` aktivieren
-4. Alle Pakete aus `backend/requirements.txt` installieren (inkl. GPU-Support)
-5. React-Frontend bauen (`npm install` + `npm run build`)
-6. Backend starten → Browser öffnet automatisch `http://localhost:8000`
+1. Funktionsfähiges Python suchen (`python.exe`, bekannte Pfade – überspringt Microsoft-Store-Platzhalter automatisch)
+2. `.venv` virtuelle Umgebung erstellen & aktivieren
+3. Alle Pakete aus `backend/requirements.txt` installieren und DirectML-GPU-Support (`onnxruntime-directml`) sicherstellen
+4. React-Frontend bauen (`call npm install` + `call npm run build`)
+5. Backend starten → wartet bis Port `8000` erreichbar ist und öffnet automatisch `http://localhost:8000`
 
-**Ab dem zweiten Start** wird nur noch geprüft ob neue Pakete installiert werden müssen – startet deutlich schneller.
+**Ab dem zweiten Start** werden Pakete & DirectML-GPU-Support blitzschnell geprüft und unnötige Installationen/Rebuilds übersprungen.
 
 ### 4. App öffnen
 ```
@@ -98,13 +99,11 @@ ai-gesichtserkennung/
 
 ## ⚙️ Konfiguration
 
-### FFmpeg-Pfad anpassen
-In `backend/main.py`, Zeile 1:
-```python
-FFMPEG_PATH = r"C:\Pfad\zu\ffmpeg.exe"
-```
-FFmpeg herunterladen: https://ffmpeg.org/download.html
-Ohne FFmpeg funktioniert die Videokonvertierung nicht (Browser kann das rohe mp4v-Format nicht abspielen).
+### FFmpeg & Hardware-Encoding
+FFmpeg wird beim Start automatisch gesucht (zuerst im System-`PATH`, danach im WinGet-Paketordner `%LOCALAPPDATA%\Microsoft\WinGet\Packages`).
+- Installation z. B. per `winget install Gyan.FFmpeg` oder Download über https://ffmpeg.org/download.html
+- Beim H.264-Re-Encoding wird zuerst **Intel Quick Sync (`h264_qsv`)** genutzt; falls nicht verfügbar, erfolgt ein automatischer Fallback auf Software-Encoding (`libx264`).
+- Ohne FFmpeg kann kein browserkompatibles H.264-Video erzeugt werden.
 
 ### GPU-Provider
 Der aktive Provider wird beim Start automatisch angezeigt:
@@ -127,7 +126,7 @@ insightface
 onnxruntime-directml    ← GPU via DirectX 12 (Intel Arc, AMD, NVIDIA)
 ```
 
-> **Hinweis:** `onnxruntime-directml` ersetzt das Standard-`onnxruntime`. Beide gleichzeitig installieren führt zu Konflikten.
+> **Hinweis:** `onnxruntime-directml` ersetzt das Standard-`onnxruntime`. Da `insightface` das CPU-Paket `onnxruntime` als Abhängigkeit mitzieht, prüft `start_server.bat` automatisch auf `DmlExecutionProvider` und stellt bei Bedarf `onnxruntime-directml` sauber wieder her.
 
 ---
 
@@ -144,7 +143,9 @@ onnxruntime-directml    ← GPU via DirectX 12 (Intel Arc, AMD, NVIDIA)
 | `GET` | `/job_status/{job_id}` | Fortschritt eines laufenden Jobs |
 | `GET` | `/job_result/{job_id}` | Ergebnis eines fertigen Jobs |
 | `POST` | `/set_live_target` | Zielperson für Live-Kamera setzen |
-| `GET` | `/video_feed` | MJPEG Live-Stream |
+| `POST` | `/analyze_live_frame` | Einzelnes Browser-Webcam-Frame analysieren (JSON-Koordinaten + Laufzeit) |
+| `GET` | `/video_feed` | Entkoppelter MJPEG Live-Stream (RTSP / Fallback) |
+| `POST` | `/stop_live_stream` | Aktiven Server-Kamera-Stream beenden & Kamera freigeben |
 | `GET` | `/results` | Liste aller gespeicherten Ergebnisse |
 | `GET` | `/results/{filename}` | Gespeicherte Datei abrufen |
 | `DELETE` | `/results/{filename}` | Gespeicherte Datei löschen |
@@ -155,8 +156,9 @@ onnxruntime-directml    ← GPU via DirectX 12 (Intel Arc, AMD, NVIDIA)
 
 Verwendet wird **InsightFace buffalo_l**:
 - Automatisch heruntergeladen beim ersten Start nach `~/.insightface/models/buffalo_l/`
-- 5 ONNX-Modelle: Detektion, 2D/3D Landmarks, Alter/Geschlecht, Gesichts-Embedding (512-dim)
-- Ähnlichkeitsschwelle: **0.45** (Video-Suche) / **0.5** (Bild-Vergleich)
+- Es werden nur die jeweils benötigten Teilmodelle geladen/ausgeführt (`detection` + `recognition` für Vergleich, Gruppensuche, Video-Suche und Live-Kamera; nur `detection` für *Alle Gesichter erkennen*)
+- Ein gemeinsam gecachtes Modell mit DirectML-stabilen `SessionOptions` (`enable_mem_pattern=False`, `ORT_SEQUENTIAL`) und globalem Lock verhindert wiederholtes Laden und GPU-Abstürze
+- Ähnlichkeitsschwelle: **0.45** (Video-Suche) / **0.5** (Bild-Vergleich & Live-Kamera)
 
 ---
 
@@ -165,11 +167,14 @@ Verwendet wird **InsightFace buffalo_l**:
 **PC friert beim Video ein**
 → Behoben: Video-Jobs laufen in separaten Prozessen (`multiprocessing.Process`), kein GIL-Blockade mehr.
 
+**„Python was not found“ / Microsoft-Store-Meldung beim Start**
+→ Behoben: `start_server.bat` testet gefundene Python-Binaries direkt mit `import sys, venv` und überspringt Windows-Store-App-Aliase (`WindowsApps`) automatisch.
+
 **"Kein Video im unterstützten Format"**
-→ FFmpeg-Pfad in `main.py` prüfen. Ohne FFmpeg kann kein H.264-Video erzeugt werden.
+→ Prüfen, ob FFmpeg installiert ist (`winget install Gyan.FFmpeg`). Ohne FFmpeg kann kein H.264-Video erzeugt werden.
 
 **GPU wird nicht erkannt**
-→ `onnxruntime-directml` muss installiert sein (nicht `onnxruntime`). DirectX 12 muss von der GPU unterstützt werden.
+→ `start_server.bat` prüft automatisch auf `DmlExecutionProvider` und entfernt ggf. das kollidierende CPU-`onnxruntime`-Paket. DirectX 12 muss von der GPU unterstützt werden.
 
 **Seite nach Reload nicht erreichbar**
 → Nur `start_server.bat` verwenden. Die App läuft ausschließlich auf `http://localhost:8000` – kein separater Dev-Server nötig.
