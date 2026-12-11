@@ -4,5 +4,7 @@ python-multipart
 opencv-python
 numpy
 insightface
-# Intel Arc / AMD / NVIDIA GPU via DirectX 12 (ersetzt onnxruntime)
-onnxruntime-directml
+# Windows: DirectML fuer Intel Arc / AMD / NVIDIA
+onnxruntime-directml; platform_system == "Windows"
+# Linux/macOS: kompatibler Standard-Runtime (CPU, optional spaeter GPU-spezifisch ersetzbar)
+onnxruntime; platform_system != "Windows"

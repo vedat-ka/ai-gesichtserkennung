@@ -2,7 +2,7 @@
 
 Eine lokale Web-App zur KI-gestützten Gesichtserkennung – läuft vollständig auf dem eigenen PC, keine Cloud, keine Daten verlassen das System.
 
-Unterstützt **Intel Arc**, **AMD** und **NVIDIA GPUs** über DirectML, sowie CPU-Modus als Fallback.
+Unterstützt **Windows** mit **Intel Arc**, **AMD** und **NVIDIA GPUs** über DirectML sowie **Linux** im CPU-Modus als Fallback. CUDA kann unter Linux optional manuell nachgerüstet werden.
 
 ---
 
@@ -33,12 +33,12 @@ Unterstützt **Intel Arc**, **AMD** und **NVIDIA GPUs** über DirectML, sowie CP
 
 | Anforderung | Details |
 |---|---|
-| **Betriebssystem** | Windows 10 / 11 (64-Bit) |
+| **Betriebssystem** | Windows 10 / 11 (64-Bit) oder Linux x86_64 |
 | **Python** | 3.10 – 3.13 empfohlen (3.14 experimentell) |
 | **Node.js** | 18 oder neuer (für den Frontend-Build) |
 | **RAM** | Mindestens 8 GB (16 GB empfohlen bei Videoverarbeitung) |
-| **GPU** | Optional – Intel Arc, AMD oder NVIDIA (DirectX 12 fähig) |
-| **FFmpeg** | Für H.264-Videokonvertierung (wird automatisch über `PATH` oder WinGet erkannt) |
+| **GPU** | Optional – unter Windows via DirectML (Intel Arc / AMD / NVIDIA, DirectX 12), unter Linux standardmäßig CPU |
+| **FFmpeg** | Für H.264-Videokonvertierung (automatisch über `PATH`, `FFMPEG_PATH` oder unter Windows via WinGet erkannt) |
 
 ---
 
@@ -54,16 +54,22 @@ cd ai-gesichtserkennung
 Falls noch nicht vorhanden: https://nodejs.org/
 
 ### 3. Starten – alles automatisch
-Doppelklick auf:
+Unter **Windows** per Doppelklick auf:
 ```
 start_server.bat
 ```
 
+Unter **Linux** im Terminal:
+```bash
+chmod +x start_server.sh
+./start_server.sh
+```
+
 Das Skript erledigt beim **ersten Start** automatisch:
-1. Funktionsfähiges Python suchen (`python.exe`, bekannte Pfade – überspringt Microsoft-Store-Platzhalter automatisch)
+1. Funktionsfähiges Python suchen (`python.exe` / `python3`, bekannte Pfade – unter Windows werden Microsoft-Store-Platzhalter automatisch übersprungen)
 2. `.venv` virtuelle Umgebung erstellen & aktivieren
-3. Alle Pakete aus `backend/requirements.txt` installieren und DirectML-GPU-Support (`onnxruntime-directml`) sicherstellen
-4. React-Frontend bauen (`call npm install` + `call npm run build`)
+3. Alle Pakete aus `backend/requirements.txt` installieren (plattformabhängig; unter Windows wird `onnxruntime-directml` automatisch sichergestellt)
+4. React-Frontend bauen (`npm install` + `npm run build`)
 5. Backend starten → wartet bis Port `8000` erreichbar ist und öffnet automatisch `http://localhost:8000`
 
 **Ab dem zweiten Start** werden Pakete & DirectML-GPU-Support blitzschnell geprüft und unnötige Installationen/Rebuilds übersprungen.
@@ -80,6 +86,7 @@ http://localhost:8000
 ```
 ai-gesichtserkennung/
 ├── start_server.bat          ← Alles-in-einem Startskript
+├── start_server.sh           ← Linux-Startskript
 ├── .venv/                    ← Virtuelle Python-Umgebung (wird automatisch erstellt)
 │
 ├── backend/
@@ -100,14 +107,24 @@ ai-gesichtserkennung/
 ## ⚙️ Konfiguration
 
 ### FFmpeg & Hardware-Encoding
-FFmpeg wird beim Start automatisch gesucht (zuerst im System-`PATH`, danach im WinGet-Paketordner `%LOCALAPPDATA%\Microsoft\WinGet\Packages`).
-- Installation z. B. per `winget install Gyan.FFmpeg` oder Download über https://ffmpeg.org/download.html
+FFmpeg wird beim Start automatisch erkannt (zuerst über `FFMPEG_PATH`, dann im System-`PATH`, unter Windows zusätzlich im WinGet-Paketordner `%LOCALAPPDATA%\Microsoft\WinGet\Packages`).
+
+- **Windows:** `winget install Gyan.FFmpeg` oder Download über https://ffmpeg.org/download.html
+- **Linux:**
+  ```bash
+  sudo apt install ffmpeg
+  ```
+- **Sonderpfad (optional):**
+  ```bash
+  FFMPEG_PATH=/pfad/zu/ffmpeg ./start_server.sh
+  ```
 - Beim H.264-Re-Encoding wird zuerst **Intel Quick Sync (`h264_qsv`)** genutzt; falls nicht verfügbar, erfolgt ein automatischer Fallback auf Software-Encoding (`libx264`).
 - Ohne FFmpeg kann kein browserkompatibles H.264-Video erzeugt werden.
 
 ### GPU-Provider
 Der aktive Provider wird beim Start automatisch angezeigt:
 - `⚡ GPU aktiv – DmlExecutionProvider` → Intel Arc / AMD / NVIDIA über DirectX 12
+- `⚡ GPU aktiv – CUDAExecutionProvider` → optional unter Linux/Windows mit separatem CUDA-Setup
 - `🖥️ CPU Modus – CPUExecutionProvider` → kein kompatibler GPU erkannt
 
 Reihenfolge der Auswahl: `DmlExecutionProvider` → `CUDAExecutionProvider` → `CPUExecutionProvider`
@@ -123,10 +140,11 @@ python-multipart
 opencv-python
 numpy
 insightface
-onnxruntime-directml    ← GPU via DirectX 12 (Intel Arc, AMD, NVIDIA)
+onnxruntime-directml; platform_system == "Windows"
+onnxruntime; platform_system != "Windows"
 ```
 
-> **Hinweis:** `onnxruntime-directml` ersetzt das Standard-`onnxruntime`. Da `insightface` das CPU-Paket `onnxruntime` als Abhängigkeit mitzieht, prüft `start_server.bat` automatisch auf `DmlExecutionProvider` und stellt bei Bedarf `onnxruntime-directml` sauber wieder her.
+> **Hinweis:** Unter Windows wird `onnxruntime-directml` installiert (da `insightface` CPU-`onnxruntime` als Abhängigkeit mitzieht, prüft `start_server.bat` automatisch auf `DmlExecutionProvider` und stellt bei Bedarf `onnxruntime-directml` sauber wieder her). Unter Linux wird standardmäßig `onnxruntime` (CPU) installiert; für CUDA kann später manuell auf `onnxruntime-gpu` gewechselt werden.
 
 ---
 
@@ -171,13 +189,13 @@ Verwendet wird **InsightFace buffalo_l**:
 → Behoben: `start_server.bat` testet gefundene Python-Binaries direkt mit `import sys, venv` und überspringt Windows-Store-App-Aliase (`WindowsApps`) automatisch.
 
 **"Kein Video im unterstützten Format"**
-→ Prüfen, ob FFmpeg installiert ist (`winget install Gyan.FFmpeg`). Ohne FFmpeg kann kein H.264-Video erzeugt werden.
+→ Prüfen, ob `ffmpeg` installiert und im `PATH` liegt (z. B. `winget install Gyan.FFmpeg` / `sudo apt install ffmpeg`) oder `FFMPEG_PATH` gesetzt ist. Ohne FFmpeg kann kein H.264-Video erzeugt werden.
 
 **GPU wird nicht erkannt**
-→ `start_server.bat` prüft automatisch auf `DmlExecutionProvider` und entfernt ggf. das kollidierende CPU-`onnxruntime`-Paket. DirectX 12 muss von der GPU unterstützt werden.
+→ Unter Windows prüft `start_server.bat` automatisch auf `DmlExecutionProvider` und entfernt ggf. das kollidierende CPU-`onnxruntime`-Paket (DirectX 12 erforderlich). Unter Linux läuft die App standardmäßig im CPU-Modus; für CUDA ist ein separates `onnxruntime-gpu`-Setup nötig.
 
 **Seite nach Reload nicht erreichbar**
-→ Nur `start_server.bat` verwenden. Die App läuft ausschließlich auf `http://localhost:8000` – kein separater Dev-Server nötig.
+→ Nur `start_server.bat` oder `start_server.sh` verwenden. Die App läuft ausschließlich auf `http://localhost:8000` – kein separater Dev-Server nötig.
 
 **Erster Start sehr langsam**
 → Beim ersten Start werden alle Python-Pakete (~500 MB) und die InsightFace-Modelle (~300 MB) heruntergeladen.
